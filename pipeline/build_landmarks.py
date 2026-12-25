@@ -6,6 +6,7 @@ visible on one side, on both sides, or on each side in turn.
 Output: {"features": [[name, category, importance, extentKm, description, points], ...]}
 where points is a flat list [lat, lon, elevation m, relief m, ...] in 0.01 degrees.
 """
+import json
 import math
 import re
 import unicodedata
@@ -14,7 +15,7 @@ from collections import defaultdict
 from shapely import STRtree, prepare
 from shapely.geometry import Point, shape
 
-from common import Terrain, haversine_km, natural_earth, write_json
+from common import CACHE, ROOT, Terrain, haversine_km, natural_earth, write_json
 from curated_landmarks import CURATED
 
 terrain = Terrain()
@@ -118,22 +119,25 @@ def line_points(geom, step_deg=0.25):
 
 
 def main():
-    features, taken = [], defaultdict(list)
+    features, taken, qids = [], defaultdict(list), {}
+    curated_qids = json.loads((ROOT / "pipeline" / "curated_wikidata.json").read_text())
 
     def duplicate(name, lat, lon, km):
         return any(haversine_km(lat, lon, a, b) < km for a, b in taken[norm(name)])
 
-    def add(name, cat, imp, extent, desc, pts, elev=None, dedupe_km=150):
+    def add(name, cat, imp, extent, desc, pts, elev=None, dedupe_km=150, qid=None):
         if not name or not pts:
             return
         lat, lon = pts[len(pts) // 2]
         if duplicate(name, lat, lon, dedupe_km):
             return
         taken[norm(name)].append((lat, lon))
+        if qid:
+            qids[len(features)] = qid
         features.append([name, cat, imp, round(extent, 1), desc, pack(pts, elev)])
 
     for name, cat, lat, lon, elev, extent, imp, desc in CURATED:
-        add(name, cat, imp, extent, desc, [(lat, lon)], elev, 0)
+        add(name, cat, imp, extent, desc, [(lat, lon)], elev, 0, curated_qids.get(name))
     curated_cities = [(f[5][0] / 100, f[5][1] / 100) for f in features if f[1] == "city"]
 
     for f in natural_earth("ne_10m_geography_regions_elevation_points"):
@@ -145,7 +149,7 @@ def main():
         rank = p["scalerank"] + (0 if e > 3500 else 1 if e > 2000 else 2)
         where = p["subregion"] or p["region"]
         add(english(p), "mountain", importance(rank), 8, f"A {e:,} m summit in {where}." if where else f"A {e:,} m summit.",
-            [(lat, lon)], e, 60)
+            [(lat, lon)], e, 60, p.get("wikidataid"))
 
     kinds = {
         "Range/mtn": ("range", "Mountain range", 45, 60), "Desert": ("desert", "Desert", 60, 50),
@@ -167,7 +171,7 @@ def main():
         where = p["SUBREGION"] or p["REGION"]
         imp = importance(p["SCALERANK"], 0.85 if cat == "range" else 0.7)
         add(name, cat, imp, min(ext, 60), f"{label} in {where}." if where else f"{label}.",
-            polygon_points(geom, spacing, limit))
+            polygon_points(geom, spacing, limit), qid=p.get("WIKIDATAID"))
 
     for f in natural_earth("ne_10m_lakes"):
         p = f["properties"]
@@ -179,7 +183,7 @@ def main():
         ext = extent_km(geom)
         kind = {"Reservoir": "Reservoir", "Alkaline Lake": "Salt lake"}.get(p["featurecla"], "Lake")
         add(lake_name(english(p)), "lake", importance(p["scalerank"], 0.8), min(ext, 80),
-            f"{kind} about {ext:,.0f} km across at its longest.", polygon_points(geom, 25, 40))
+            f"{kind} about {ext:,.0f} km across at its longest.", polygon_points(geom, 25, 40), qid=p.get("wikidataid"))
 
     rivers = defaultdict(list)
     for f in natural_earth("ne_10m_rivers_lake_centerlines"):
@@ -245,6 +249,7 @@ def main():
             thin(pts, 40, 60), 0, 0)
 
     write_json("landmarks.json", {"features": features})
+    (CACHE / "landmark_qids.json").write_text(json.dumps(qids))
     counts = defaultdict(int)
     for f in features:
         counts[f[1]] += 1
