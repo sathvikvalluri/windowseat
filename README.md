@@ -40,6 +40,16 @@ python3 -m venv .venv && .venv/bin/pip install -r pipeline/requirements.txt
 ./pipeline/run.sh
 ```
 
+Recorded paths and photos are separate steps, because they download a lot (about 2 GB per day of flights):
+
+```sh
+cd pipeline
+../.venv/bin/python fetch_tracks.py 2026-07-15 2026-10-14 2026-12-16
+../.venv/bin/python build_tracks.py 2026-07-15 2026-10-14 2026-12-16
+../.venv/bin/python build_photos.py        # after build_landmarks.py
+cd .. && npx tsx scripts/accuracy.ts       # recommendation accuracy on held-out flights
+```
+
 ## Read more
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): feasibility, design decisions and the mathematics
@@ -48,5 +58,6 @@ python3 -m venv .venv && .venv/bin/pip install -r pipeline/requirements.txt
 
 ## What it does not know
 
-Routes are estimates (shortest path, typical climb and descent). It has no live flight data, weather or clouds, and flight
-numbers come from a community list without times. The app says so wherever it matters.
+Within the contiguous US, 5,080 airport pairs (each direction counted) use a real recorded flight from one of three days in 2026.
+Every other route is an estimate: the shortest path with a typical climb and descent. There is no live flight data, weather or clouds, and flight numbers come from a community
+list without times. The app says so wherever it matters.

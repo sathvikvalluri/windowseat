@@ -7,7 +7,7 @@
 | Airports, terrain, landmarks, sun | Feasible with free, commercially usable data. |
 | Flight number to route | Feasible from a CC0 community list. It has no times and can be out of date. |
 | Live schedules | Not available free with commercial rights. The traveler supplies the departure time. |
-| Real flown paths | Feasible later from adsb.lol archives (ODbL). OpenSky's data license is non-commercial. |
+| Real flown paths | In use for the contiguous US, from adsb.lol data (ODbL). Elsewhere the route is estimated. OpenSky's data license is non-commercial. |
 | Weather and clouds | Out of scope. The app never implies it knows. |
 
 ## Shape of the system
@@ -44,9 +44,17 @@ Positions interpolate between unit vectors along the great circle, so poles and 
 rises as `1 - (1 - x)^1.5` over the climb, holds, then falls linearly; short sectors cruise lower. Speed follows altitude,
 and time is the integral of distance over speed. Heading is the local direction of travel (wind drift is ignored).
 
-`trajectoryFromFixes` builds the same `Trajectory` type from recorded positions, so real tracks can replace the model without
-changes elsewhere. `crossTrackSigmaKm` gives the expected sideways error: `6 + min(150, 0.022 D) sin(pi f)` km for the model.
-**That spread is an assumption**, to be calibrated against recorded flights.
+**Recorded routes.** For 5,080 directed airport pairs in the contiguous US the app uses a real flight instead. The pipeline
+matched 35,361 airline flights from three days in 2026 (July 15, October 14, December 16) to airports, and stores the medoid
+of each pair: the flight closest to all the others. Paths are never averaged, so each one was really flown.
+`trajectoryFromFixes` turns it into the same `Trajectory` type the model produces.
+
+**Sideways spread.** `crossTrackSigmaKm` says how far a flight may stray. For the model it is
+`4 + min(220, 18 + 0.046 D) sin(pi f)^0.65` km, fitted so that about 68% of recorded flights fall inside it. It was about half
+that before calibration, which made verdicts too sure. Beyond 4,500 km and outside the US it is an extrapolation. For a recorded
+route it is the spread measured for that pair, or the typical value for its length when fewer than three flights were seen.
+
+Modeled speeds are tuned to recorded flight times, to within 2% of the median for sectors of 290 to 3,200 km.
 
 ### 2. Can it be seen? (`visibility.ts`)
 
@@ -87,6 +95,19 @@ The flight is scored on five parallel paths, at -1.5 to +1.5 standard deviations
 The app reports the number of paths that agree instead of a confidence percentage.
 
 The weights, haze lengths and thresholds are reasoned choices, not fitted values. Phase 4 tests them against real window photos.
+
+## Measured accuracy
+
+`scripts/accuracy.ts` tests 600 flights from December 16, 2026, using typical paths built only from the other two days. The
+reference is the engine's own answer on the path actually flown.
+
+| Route used | Named a side, and it was right | "Clear" verdict, and it was right |
+| --- | --- | --- |
+| Recorded | 299 of 328 (91%) | 76 of 80 (95%) |
+| Estimated | 255 of 321 (79%) | 53 of 58 (91%) |
+
+The rest got "either side". This measures the cost of not knowing the route. It does **not** show that the scoring matches what
+passengers see; that needs the photo study in Phase 4. All cases assume an 11:00 departure in June.
 
 ## Measured performance
 

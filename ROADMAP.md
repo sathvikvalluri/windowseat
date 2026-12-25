@@ -12,14 +12,15 @@ light and dark themes, mobile layout.
 
 ## Phase 2: better answers
 
-- [ ] Licensed landmark photos from Wikimedia Commons with credits
+- [x] Licensed landmark photos from Wikimedia Commons with credits
 - [ ] More landmarks outside North America and Europe; review Natural Earth names and importance
 - [ ] Per-landmark sunlight, moonlight, and finer terrain checks near airports
 - [ ] Departure and arrival runway directions, which decide the first and last minutes of view
 
 ## Phase 3: real flights and offline
 
-- [ ] Import adsb.lol tracks through `trajectoryFromFixes`; measure and replace the assumed path spread
+- [x] Recorded paths for the contiguous US, with a measured path spread and a held-out accuracy test
+- [ ] Recorded paths outside the US, from the raw adsb.lol archives; more days, to cover seasons and winds
 - [ ] Save itineraries and open them offline with a service worker
 - [ ] Render polar regions properly (web map tiles stop at 85 degrees)
 - [ ] Choose hosting and deploy
