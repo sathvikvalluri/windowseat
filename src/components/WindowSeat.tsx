@@ -3,14 +3,15 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   type Airport, type Landmark, type Recommendation, type Side, distanceKm,
-  estimateTrajectory, sampleAt,
+  sampleAt,
 } from "@/engine";
-import { loadAirports, loadLandmarks, loadTerrain } from "@/lib/client-data";
+import { type Photo, loadAirports, loadLandmarks, loadPhotos, loadRecordedRoute, loadTerrain } from "@/lib/client-data";
 import { DetailTerrain } from "@/lib/detail-terrain";
 import type { EngineRequest, EngineResponse } from "@/lib/engine.worker";
 import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
+import { type RecordedRoute, planTrajectory } from "@/lib/tracks";
 import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
 import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
 import { FlightStrip } from "./FlightStrip";
@@ -52,6 +53,8 @@ export function WindowSeat() {
   const [query, setQuery] = useState<FlightQuery | null>(null);
   const [editing, setEditing] = useState(true);
   const [answer, setAnswer] = useState<{ key: string; rec: Recommendation } | null>(null);
+  const [photos, setPhotos] = useState<Record<string, Photo>>({});
+  const [route, setRoute] = useState<{ key: string; recorded: RecordedRoute | null } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -69,25 +72,35 @@ export function WindowSeat() {
       if (q) { setQuery(q); setEditing(false); }
     }).catch((e) => setFailure(e.message));
     loadLandmarks().then(setLandmarks, () => {});
+    loadPhotos().then(setPhotos, () => {});
     loadTerrain().then((grid) => setTerrain(new DetailTerrain(grid)), () => {});
     const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(0); };
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
   }, []);
 
+  const pair = query ? `${query.from}-${query.to}` : "";
+  useEffect(() => {
+    if (!pair) return;
+    let current = true;
+    const [from, to] = pair.split("-");
+    loadRecordedRoute(from, to).then((recorded) => { if (current) setRoute({ key: pair, recorded }); });
+    return () => { current = false; };
+  }, [pair]);
+
   const plan = useMemo(() => {
-    if (!query || !airports) return null;
+    if (!query || !airports || route?.key !== pair) return null;
     const from = airports.find((a) => a.iata === query.from);
     const to = airports.find((a) => a.iata === query.to);
     if (!from || !to) return { error: "One of those airport codes isn't in the list." } as const;
     const departureMs = zonedToUtc(query.date, query.time, from.timeZone);
     if (departureMs === null) return { error: "That date or time isn't valid." } as const;
     try {
-      return { from, to, departureMs, trajectory: estimateTrajectory(from, to) } as const;
+      return { from, to, departureMs, recorded: route.recorded, trajectory: planTrajectory(from, to, route.recorded) } as const;
     } catch {
       return { error: "Those airports are too close together to model a flight." } as const;
     }
-  }, [query, airports]);
+  }, [query, airports, route, pair]);
   const flight = plan && !("error" in plan) ? plan : null;
   const key = query ? toSearch(query) : "";
 
@@ -107,7 +120,7 @@ export function WindowSeat() {
     };
     w.addEventListener("message", done);
     w.postMessage({
-      id, from: flight.from, to: flight.to, departureMs: flight.departureMs, preferences: query.prefs,
+      id, from: flight.from, to: flight.to, recorded: flight.recorded, departureMs: flight.departureMs, preferences: query.prefs,
     } satisfies EngineRequest);
     return () => w.removeEventListener("message", done);
   }, [flight, query, key]);
@@ -177,7 +190,8 @@ export function WindowSeat() {
 
   const epochMs = flight ? flight.departureMs + t * 1000 : 0;
   const problem = failure ?? (plan && "error" in plan ? plan.error : null);
-  const showForm = editing || !flight;
+  const loading = !!query && !!airports && route?.key !== pair;
+  const showForm = editing || (!flight && !loading);
 
   return (
     <>
@@ -298,14 +312,11 @@ export function WindowSeat() {
                   </div>
                 </fieldset>
 
-                {rec && <Itinerary rec={rec} units={units} currentS={t} onSeek={seek} />}
+                {rec && <Itinerary rec={rec} units={units} currentS={t} photos={photos} onSeek={seek} />}
 
                 <section className="grid gap-3 text-[14px] text-muted">
                   <button className="chip justify-self-start" onClick={() => print()}>Print flight guide</button>
-                  <p>
-                    This route is an estimate: the shortest path between the airports with a typical climb and descent. Airlines
-                    route around weather and traffic, and clouds can hide everything.
-                  </p>
+                  <RouteNote recorded={flight.recorded} />
                 </section>
               </>
             )}
@@ -341,9 +352,40 @@ export function WindowSeat() {
               ))}
             </tbody>
           </table>
-          <p style={{ marginTop: "12pt" }}>Estimated route and times. Does not account for weather or the path actually flown.</p>
+          <p style={{ marginTop: "12pt" }}>{flight.recorded
+            ? `Route from a flight recorded on ${longDate(flight.recorded.date)}. Data: AeroWhere by Root Geospatial and adsb.lol, ODbL 1.0.`
+            : "Estimated route and times."} Your flight may take another path. Does not account for weather.</p>
         </div>
       )}
+    </>
+  );
+}
+
+const longDate = (iso: string) =>
+  new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(iso));
+
+function RouteNote({ recorded }: { recorded: RecordedRoute | null }) {
+  if (!recorded) {
+    return (
+      <p>
+        This route is an estimate: the shortest path between the airports with a typical climb and descent. Airlines route
+        around weather and traffic, and clouds can hide everything.
+      </p>
+    );
+  }
+  return (
+    <>
+      <p>
+        {recorded.flights === 1
+          ? `This route is a real flight recorded on ${longDate(recorded.date)}, the only one we have between these airports.`
+          : `This route is a real flight from ${longDate(recorded.date)}, the most typical of ${recorded.flights} recorded on three days in 2026.`}{" "}
+        Yours may go another way, and clouds can hide everything.
+      </p>
+      <p>
+        Flight paths: <a className="underline" href="https://source.coop/root-geospatial/flight-tracks">AeroWhere by Root Geospatial</a>,
+        from <a className="underline" href="https://www.adsb.lol/">adsb.lol</a>,{" "}
+        <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>.
+      </p>
     </>
   );
 }

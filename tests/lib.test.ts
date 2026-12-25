@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { bundledRoutes, parseFlightNumber, searchAirports } from "@/lib/flights";
+import { type TrackFile, decodeTrack, planTrajectory } from "@/lib/tracks";
+import { distanceKm } from "@/engine";
 import { zonedToUtc } from "@/lib/time";
 import { loadAirports, readData } from "../scripts/data-node";
 
@@ -67,5 +69,27 @@ describe("flight numbers", () => {
     const known = new Set(airports.map((a) => a.iata));
     const routes: Record<string, string> = readData("routes/DAL.json");
     for (const chain of Object.values(routes)) for (const c of chain.split("-")) expect(known.has(c)).toBe(true);
+  });
+});
+
+describe("recorded routes", () => {
+  const by = new Map(airports.map((a) => [a.iata, a]));
+  it("start and end near the right airports, for every pair", () => {
+    const { from } = readData("tracks/index.json") as { from: string[] };
+    let pairs = 0;
+    for (const a of from) {
+      for (const [b, row] of Object.entries(readData(`tracks/${a}.json`) as TrackFile)) {
+        const tr = planTrajectory(by.get(a)!, by.get(b)!, decodeTrack(row));
+        expect(tr.source).toBe("recorded");
+        expect(distanceKm(tr.samples[0], by.get(a)!)).toBeLessThan(12);
+        expect(distanceKm(tr.samples.at(-1)!, by.get(b)!)).toBeLessThan(12);
+        expect(tr.samples.every((s) => Number.isFinite(s.headingDeg) && s.altM < 15_000)).toBe(true);
+        pairs++;
+      }
+    }
+    expect(pairs).toBeGreaterThan(4000);
+  });
+  it("falls back to an estimate", () => {
+    expect(planTrajectory(by.get("LHR")!, by.get("FCO")!, null).source).toBe("estimated");
   });
 });

@@ -55,9 +55,9 @@ test("scrubbing, playing and selecting a landmark move the plane", async ({ page
   await slider.fill("600");
   await expect(slider).toHaveAttribute("aria-valuetext", /10 min after take-off/);
   await page.getByRole("button", { name: /min Mount St\. Helens/ }).click();
-  await expect(slider).toHaveAttribute("aria-valuetext", /1[3-5] min after take-off/);
+  await expect(slider).toHaveAttribute("aria-valuetext", /1[5-9] min after take-off/);
   await page.getByRole("button", { name: "Play" }).click();
-  await expect(slider).toHaveAttribute("aria-valuetext", /(1[6-9]|2\d) min after take-off/, { timeout: 20_000 });
+  await expect(slider).toHaveAttribute("aria-valuetext", /(2|3)\d min after take-off/, { timeout: 20_000 });
 });
 
 test("preferences are stored in the link and survive a reload", async ({ page }) => {
@@ -72,4 +72,20 @@ test("preferences are stored in the link and survive a reload", async ({ page })
 test("a bad link fails politely", async ({ page }) => {
   await page.goto("/?from=QQQ&to=PDX&date=2026-06-20&time=11:00");
   await expect(page.getByText("One of those airport codes isn't in the list.")).toBeVisible();
+});
+
+test("says where the route came from", async ({ page }) => {
+  await page.goto(SEA_PDX);
+  await expect(page.getByText(/This route is a real flight/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "ODbL 1.0" })).toBeVisible();
+  await page.goto("/?from=ZRH&to=MXP&date=2026-06-20&time=11:00");
+  await expect(page.getByText(/This route is an estimate/)).toBeVisible();
+});
+
+test("landmark photos load and carry credit", async ({ page }) => {
+  await page.goto(SEA_PDX);
+  const photo = page.getByRole("img", { name: "Mount Rainier", exact: true });
+  await photo.scrollIntoViewIfNeeded();
+  await expect.poll(() => photo.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(200);
+  await expect(page.getByRole("figure").filter({ has: photo })).toContainText(/CC|Public domain/);
 });

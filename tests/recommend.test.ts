@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  type Landmark, type Preference, destination, estimateTrajectory, lightFactor, recommend,
+  type Landmark, type Preference, type Trajectory, destination, estimateTrajectory, lightFactor, recommend,
 } from "@/engine";
 import { explain } from "@/lib/explain";
 import { zonedToUtc } from "@/lib/time";
@@ -10,8 +10,11 @@ const mark = (name: string, lat: number, lon: number, over: Partial<Landmark> = 
   id: 1, name, category: "mountain", importance: 0.9, extentKm: 15, description: "",
   points: [{ lat, lon, elevM: 3000, reliefM: 2000 }], ...over,
 });
-const north = estimateTrajectory({ lat: 35, lon: -100 }, { lat: 48, lon: -100 });
-const south = estimateTrajectory({ lat: 48, lon: -100 }, { lat: 35, lon: -100 });
+// Synthetic scenes use a well-known route, so they test geometry and not route uncertainty.
+const known = (tr: Trajectory): Trajectory => ({ ...tr, crossTrackSigmaKm: () => 20 });
+const unsure = estimateTrajectory({ lat: 35, lon: -100 }, { lat: 48, lon: -100 });
+const north = known(unsure);
+const south = known(estimateTrajectory({ lat: 48, lon: -100 }, { lat: 35, lon: -100 }));
 const noon = Date.UTC(2026, 5, 20, 18);
 const run = (tr: typeof north, landmarks: Landmark[], departureMs = noon, preferences: Preference[] = []) =>
   recommend({ trajectory: tr, departureMs, landmarks, preferences });
@@ -21,6 +24,9 @@ describe("recommendation on synthetic scenes", () => {
   it("picks the side the landmark is on, and flips with direction", () => {
     expect(run(north, [east])).toMatchObject({ side: "right", verdict: "clear", pathsAgreeing: 5 });
     expect(run(south, [east])).toMatchObject({ side: "left", verdict: "clear" });
+  });
+  it("is less sure when the route itself is uncertain", () => {
+    expect(run(unsure, [east]).pathsAgreeing).toBeLessThan(run(north, [east]).pathsAgreeing);
   });
   it("declines to choose when the sides are balanced", () => {
     const west = mark("West Peak", 41.5, -101.3, { id: 2 });

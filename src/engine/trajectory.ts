@@ -2,15 +2,16 @@ import { clamp, destination, distanceKm, greatCircle, initialBearing, norm180 } 
 import type { LatLon, Trajectory, TrajectorySample } from "./types";
 
 /**
- * Generic jet performance. These are planning-level averages, not data for any
- * particular aircraft; the app labels every modeled path as estimated.
+ * Typical airliner performance along the route. Speeds are tuned so that modeled flight
+ * times match the medians of 35,361 recorded US flights to within 2% for sectors of 290
+ * to 3,200 km. The low terminal speed absorbs the turns flown near airports.
  */
 export const PROFILE = {
-  climbKmAtFullCruise: 220,
-  descentKmAtFullCruise: 240,
+  climbKmAtFullCruise: 230,
+  descentKmAtFullCruise: 280,
   fullCruiseAltM: 11_300,
-  cruiseKmh: 860,
-  terminalKmh: 300,
+  cruiseKmh: 830,
+  terminalKmh: 180,
   sampleS: 60,
 } as const;
 
@@ -95,12 +96,28 @@ export function estimateTrajectory(from: Endpoint, to: Endpoint): Trajectory {
 }
 
 /**
- * Assumed spread of real routes around the great circle: small near airports,
- * widest mid-flight, growing with distance up to 150 km. This is a modeling
- * assumption until it is calibrated against recorded trajectories.
+ * Spread of real routes around the great circle, fitted to 35,361 airline flights
+ * recorded over the contiguous US on three days in 2026 (pipeline/analyze_flights.py):
+ * 68% of flights stay within this distance. Beyond 4,500 km, and outside the US, it is an
+ * extrapolation.
  */
-function estimatedSigmaKm(total: number, fraction: number): number {
-  return 6 + Math.min(150, total * 0.022) * Math.sin(Math.PI * fraction);
+export function estimatedSigmaKm(total: number, fraction: number): number {
+  return 4 + Math.min(220, 18 + total * 0.046) * Math.sin(Math.PI * clamp(fraction, 0, 1)) ** 0.65;
+}
+
+/**
+ * Spread around a recorded typical path when too few flights were seen to measure
+ * it for the pair itself. Interpolates the medians measured on busier pairs.
+ */
+export function recordedSigmaKm(total: number): number {
+  const table = [[250, 4], [600, 5], [1150, 13], [2000, 34], [3400, 122]];
+  if (total <= table[0][0]) return table[0][1];
+  for (let i = 1; i < table.length; i++) {
+    const [d0, s0] = table[i - 1];
+    const [d1, s1] = table[i];
+    if (total <= d1) return s0 + ((s1 - s0) * (total - d0)) / (d1 - d0);
+  }
+  return 122;
 }
 
 /**
@@ -109,6 +126,7 @@ function estimatedSigmaKm(total: number, fraction: number): number {
  */
 export function trajectoryFromFixes(
   fixes: { t: number; lat: number; lon: number; altM: number }[],
+  spreadKm?: number,
 ): Trajectory {
   const clean = fixes
     .filter((f) => [f.t, f.lat, f.lon, f.altM].every(Number.isFinite))
@@ -151,7 +169,8 @@ export function trajectoryFromFixes(
     durationS,
     cruiseAltM: Math.max(...samples.map((s) => s.altM)),
     // A past flight is still only a guide to a future one.
-    crossTrackSigmaKm: () => 10,
+    crossTrackSigmaKm: (time) =>
+      3 + (spreadKm ?? recordedSigmaKm(total)) * Math.sin(Math.PI * clamp(time / durationS, 0, 1)) ** 0.65,
   };
 }
 

@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { Recommendation, Sighting } from "@/engine";
+import type { Photo } from "@/lib/client-data";
 import { type Units, distance, elapsed } from "@/lib/format";
 
 /** Both sides merged, in order of time. A landmark seen from both sides appears once. */
@@ -33,10 +34,11 @@ interface Props {
   rec: Recommendation;
   units: Units;
   currentS: number;
+  photos: Record<string, Photo>;
   onSeek: (t: number) => void;
 }
 
-export function Itinerary({ rec, units, currentS, onSeek }: Props) {
+export function Itinerary({ rec, units, currentS, photos, onSeek }: Props) {
   const [all, setAll] = useState(false);
   const items = useMemo(() => mergeSightings(rec, all ? 80 : 14), [rec, all]);
   if (!items.length) return null;
@@ -48,6 +50,7 @@ export function Itinerary({ rec, units, currentS, onSeek }: Props) {
         {items.map((s) => {
           const live = currentS >= s.window.startS && currentS <= s.window.endS;
           const note = conditions(s);
+          const photo = photos[s.landmark.id];
           return (
             <li key={s.landmark.id} className="border-t border-line">
               <button
@@ -63,11 +66,28 @@ export function Itinerary({ rec, units, currentS, onSeek }: Props) {
                   {elapsed(Math.max(60, s.window.endS - s.window.startS))}.{note && ` ${note}.`}
                 </span>
               </button>
+              {photo && <PhotoFigure photo={photo} name={s.landmark.name} />}
             </li>
           );
         })}
       </ol>
       <button className="chip mt-3" onClick={() => setAll(!all)}>{all ? "Show the highlights" : "Show everything in view"}</button>
     </section>
+  );
+}
+
+/** Creator, license and source stay visible with every photo, as the licenses require. */
+function PhotoFigure({ photo, name }: { photo: Photo; name: string }) {
+  const [file, creator, license, licenseUrl, source] = photo;
+  return (
+    <figure className="mb-3 ml-[86px] mr-1">
+      {/* Already sized and compressed by the pipeline, so no image service is needed. */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={`/data/photos/${file}`} alt={name} loading="lazy" className="aspect-[3/2] w-full rounded-md bg-bg object-cover" />
+      <figcaption className="mt-1 text-[12px] text-muted">
+        <a className="underline" href={source}>{creator}</a>,{" "}
+        {licenseUrl ? <a className="underline" href={licenseUrl}>{license}</a> : license}, resized
+      </figcaption>
+    </figure>
   );
 }

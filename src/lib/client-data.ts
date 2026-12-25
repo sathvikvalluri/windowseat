@@ -1,5 +1,6 @@
 import { TerrainGrid } from "@/engine";
 import { type AirportFile, type LandmarkFile, decodeAirports, decodeLandmarks } from "./decode";
+import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
 import { type Airlines, bundledRoutes } from "./flights";
 
 async function get(url: string): Promise<Response> {
@@ -35,6 +36,24 @@ export const loadTerrain = once(async () => {
   ]);
   return new TerrainGrid(elev, water);
 });
+
+const loadTrackIndex = once(async () =>
+  new Set(((await (await get("/data/tracks/index.json")).json()) as { from: string[] }).from));
+
+/** A recorded path between two airports, or null when none is available. */
+export async function loadRecordedRoute(from: string, to: string): Promise<RecordedRoute | null> {
+  try {
+    if (!(await loadTrackIndex()).has(from)) return null;
+    const file = (await (await get(`/data/tracks/${from}.json`)).json()) as TrackFile;
+    return file[to] ? decodeTrack(file[to]) : null;
+  } catch {
+    return null; // the estimate still works without it
+  }
+}
+
+/** Landmark index to [file, creator, license, license link, source page]. */
+export type Photo = [file: string, creator: string, license: string, licenseUrl: string, source: string];
+export const loadPhotos = once(async () => (await (await get("/data/photos.json")).json()) as Record<string, Photo>);
 
 const loadAirlines = once(async () => (await (await get("/data/airlines.json")).json()) as Airlines);
 
