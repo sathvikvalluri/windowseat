@@ -40,11 +40,18 @@ export const loadTerrain = once(async () => {
 const loadTrackIndex = once(async () =>
   new Set(((await (await get("/data/tracks/index.json")).json()) as { from: string[] }).from));
 
+const trackFiles = new Map<string, () => Promise<TrackFile>>();
+function loadTrackFile(from: string): Promise<TrackFile> {
+  let load = trackFiles.get(from);
+  if (!load) trackFiles.set(from, load = once(async () => (await (await get(`/data/tracks/${from}.json`)).json()) as TrackFile));
+  return load();
+}
+
 /** A recorded path between two airports, or null when none is available. */
 export async function loadRecordedRoute(from: string, to: string): Promise<RecordedRoute | null> {
   try {
     if (!(await loadTrackIndex()).has(from)) return null;
-    const file = (await (await get(`/data/tracks/${from}.json`)).json()) as TrackFile;
+    const file = await loadTrackFile(from);
     return file[to] ? decodeTrack(file[to]) : null;
   } catch {
     return null; // the estimate still works without it

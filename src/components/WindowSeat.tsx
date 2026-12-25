@@ -65,6 +65,16 @@ export function WindowSeat() {
   const [storedUnits, setUnits] = useStored("units");
   const units: Units = storedUnits === "km" ? "km" : "mi";
 
+  // Start the worker and the route download first: once the map starts drawing, it holds up everything else.
+  const worker = useRef<Worker | null>(null);
+  useEffect(() => {
+    worker.current = new Worker(new URL("../lib/engine.worker.ts", import.meta.url), { type: "module" });
+    worker.current.onerror = () => setFailure("The recommendation could not start. Reload the page to try again.");
+    const q = parseQuery(location.search);
+    if (q) void loadRecordedRoute(q.from, q.to);
+    return () => { worker.current?.terminate(); worker.current = null; };
+  }, []);
+
   useEffect(() => {
     loadAirports().then((list) => {
       setAirports(list);
@@ -104,11 +114,9 @@ export function WindowSeat() {
   const flight = plan && !("error" in plan) ? plan : null;
   const key = query ? toSearch(query) : "";
 
-  const worker = useRef<Worker | null>(null);
   useEffect(() => {
-    if (!flight || !query) return;
-    worker.current ??= new Worker(new URL("../lib/engine.worker.ts", import.meta.url), { type: "module" });
     const w = worker.current;
+    if (!flight || !query || !w) return;
     const id = Date.now() + Math.random();
     const done = (e: MessageEvent<EngineResponse>) => {
       if (e.data.id !== id) return;
@@ -124,7 +132,6 @@ export function WindowSeat() {
     } satisfies EngineRequest);
     return () => w.removeEventListener("message", done);
   }, [flight, query, key]);
-  useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
 
   // While preferences recompute, keep showing the previous result for the same flight.
   const sameFlight = (a: string, b: string) => a.replace(/&prefs=.*/, "") === b.replace(/&prefs=.*/, "");
@@ -191,6 +198,9 @@ export function WindowSeat() {
   const epochMs = flight ? flight.departureMs + t * 1000 : 0;
   const problem = failure ?? (plan && "error" in plan ? plan.error : null);
   const loading = !!query && !!airports && route?.key !== pair;
+  // On a slow device the map can delay the answer by seconds, so the first answer comes before it.
+  const [showMap, setShowMap] = useState(false);
+  if (!showMap && (problem || (airports && (!query || rec)))) setShowMap(true);
   const showForm = editing || (!flight && !loading);
 
   return (
@@ -324,8 +334,10 @@ export function WindowSeat() {
         </main>
 
         <div className="stage">
-          <MapView theme={theme} trajectory={flight?.trajectory ?? null} from={flight?.from ?? null} to={flight?.to ?? null}
-            state={state} sightings={mapSightings} onPick={(s) => seek(s.window.bestS)} />
+          {showMap && (
+            <MapView theme={theme} trajectory={flight?.trajectory ?? null} from={flight?.from ?? null} to={flight?.to ?? null}
+              state={state} sightings={mapSightings} onPick={(s) => seek(s.window.bestS)} />
+          )}
           {flight && state && (
             <FlightStrip trajectory={flight.trajectory} rec={rec} state={state} departureMs={flight.departureMs}
               playing={playing} units={units} place={place} onSeek={seek}

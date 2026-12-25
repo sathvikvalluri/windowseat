@@ -14,6 +14,10 @@ export type EngineResponse =
   | { id: number; ok: true; result: Recommendation; ms: number }
   | { id: number; ok: false; error: string };
 
+// Start loading before the first request. A failure is retried, and reported, by the request itself.
+loadLandmarks().catch(() => {});
+loadTerrain().catch(() => {});
+
 self.onmessage = async (e: MessageEvent<EngineRequest>) => {
   const { id, from, to, recorded, departureMs, preferences } = e.data;
   try {
