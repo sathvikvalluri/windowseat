@@ -68,6 +68,12 @@ def park_name(name):
     return f"{head} {PARK_UNITS[unit.upper()]}" if unit.upper() in PARK_UNITS else name
 
 
+def country(name):
+    name = {"United States of America": "United States"}.get(name, name)
+    needs_the = ("United", "Netherlands", "Philippines", "Bahamas", "Maldives", "Czech Rep", "Dominican Rep")
+    return f"the {name}" if name.startswith(needs_the) else name
+
+
 def pack(points, elev=None):
     out = []
     for lat, lon in points:
@@ -204,7 +210,7 @@ def main():
         imp = round(min(0.75, 0.12 + 0.17 * max(0, math.log10(pop / 100_000)) + (0.15 if p["worldcity"] else 0)), 2)
         size = f"{pop / 1e6:.1f} million" if pop >= 1e6 else f"{round(pop, -4):,}"
         add(p["name"], "city", imp, min(40, 4 + 10 * math.sqrt(pop / 1e6)),
-            f"City of about {size} people in {p['adm0name']}.", [(lat, lon)], None, 20)
+            f"City of about {size} people in {country(p['adm0name'])}.", [(lat, lon)], None, 20)
 
     # Coasts, named after the country (or the state, in very large countries).
     big = {"United States of America", "Canada", "Australia", "Brazil", "Russia", "China", "India", "Mexico",
@@ -235,7 +241,7 @@ def main():
         if len(pts) < 3:
             continue
         name = f"{region} coast" + (f", {sea}" if sea else "")
-        add(name, "coast", 0.4, 40, f"Coastline of {admin}" + (f" along the {sea}." if sea else "."),
+        add(name, "coast", 0.4, 40, f"Coastline of {country(admin)}" + (f" along the {sea}." if sea else "."),
             thin(pts, 40, 60), 0, 0)
 
     write_json("landmarks.json", {"features": features})

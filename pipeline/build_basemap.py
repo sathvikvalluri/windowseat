@@ -3,10 +3,12 @@ from common import natural_earth, write_json
 
 
 def rounded(c):
+    if not c:
+        return c
     if isinstance(c[0], (int, float)):
         return [round(c[0], 2), round(c[1], 2)]
-    out = [rounded(x) for x in c]
-    if isinstance(out[0][0], (int, float)):  # drop repeats created by rounding
+    out = [r for r in map(rounded, c) if r]
+    if out and isinstance(out[0][0], (int, float)):  # drop repeats created by rounding
         out = [p for i, p in enumerate(out) if i in (0, len(out) - 1) or p != out[i - 1]]
     return out
 
@@ -15,7 +17,7 @@ def layer(name, props=lambda p: {}, keep=lambda p: True):
     return {"type": "FeatureCollection", "features": [
         {"type": "Feature", "properties": props(f["properties"]),
          "geometry": {"type": f["geometry"]["type"], "coordinates": rounded(f["geometry"]["coordinates"])}}
-        for f in natural_earth(name) if keep(f["properties"])]}
+        for f in natural_earth(name) if keep(f["properties"]) and rounded(f["geometry"]["coordinates"])]}
 
 
 write_json("map/land.json", layer("ne_50m_land"))
