@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type Recommendation, type Sighting, type Trajectory, type TrajectorySample, horizonDipDeg, sunPosition,
 } from "@/engine";
@@ -41,9 +41,11 @@ function fitLabels(items: Sighting[], duration: number, width: number): Set<numb
 export function FlightStrip(props: Props) {
   const { trajectory: tr, rec, state, departureMs, playing, units, place, onSeek, onPlay } = props;
   const box = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(800);
-  useEffect(() => {
+  const [width, setWidth] = useState(0);
+  // Measure before the first paint, so the lanes never draw at a guessed width.
+  useLayoutEffect(() => {
     if (!box.current) return;
+    setWidth(box.current.clientWidth);
     const ro = new ResizeObserver(([e]) => setWidth(e.contentRect.width));
     ro.observe(box.current);
     return () => ro.disconnect();
@@ -110,7 +112,7 @@ export function FlightStrip(props: Props) {
           <span className="text-stbd">Right</span>
         </div>
         <div ref={box} className="relative min-w-0 flex-1 rounded" style={{ height: LANE * 2, background: light }}>
-          <svg width={width} height={LANE * 2} className="absolute inset-0 overflow-visible" aria-hidden>
+          <svg width={width} height={LANE * 2} className="absolute inset-0" aria-hidden>
             <line x1={0} x2={width} y1={LANE} y2={LANE} stroke="var(--muted)" />
             {lane("left")}
             {lane("right")}
