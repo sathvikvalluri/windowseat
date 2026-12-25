@@ -1,0 +1,4 @@
+numpy>=2.0
+pillow>=11
+shapely>=2.0
+timezonefinder>=8

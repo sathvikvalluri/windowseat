@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Rebuild everything in public/data. Downloads are cached in pipeline/cache.
+set -euo pipefail
+cd "$(dirname "$0")"
+python="${PYTHON:-../.venv/bin/python}"
+for step in build_terrain build_airports build_routes build_landmarks build_basemap validate_landmarks; do
+  echo "== $step"
+  "$python" "$step.py"
+done
