@@ -1,0 +1,73 @@
+"use client";
+import { useMemo, useState } from "react";
+import type { Recommendation, Sighting } from "@/engine";
+import { type Units, distance, elapsed } from "@/lib/format";
+
+/** Both sides merged, in order of time. A landmark seen from both sides appears once. */
+export function mergeSightings(rec: Recommendation, limit: number): Sighting[] {
+  const best = new Map<number, Sighting>();
+  for (const s of [...rec.left.sightings, ...rec.right.sightings]) {
+    const seen = best.get(s.landmark.id);
+    if (!seen || s.value > seen.value) best.set(s.landmark.id, s);
+  }
+  return [...best.values()]
+    .sort((a, b) => b.value - a.value)
+    .slice(0, limit)
+    .sort((a, b) => a.window.bestS - b.window.bestS);
+}
+
+export const sideLabel = (s: Sighting) => (s.both ? "Both" : s.side === "left" ? "Left" : "Right");
+
+export function conditions(s: Sighting): string {
+  const { distanceKm, depressionDeg, sunElevationDeg } = s.window;
+  const notes: string[] = [];
+  if (distanceKm > 130) notes.push("Far off, so it needs very clear air");
+  else if (depressionDeg > 42) notes.push("Steeply below, so lean toward the window");
+  if (sunElevationDeg < -6) notes.push("Dark, look for lights");
+  else if (sunElevationDeg < 6) notes.push("Low light");
+  if (s.pathAgreement < 0.7 && !s.both) notes.push("Could be on the other side if the route shifts");
+  return notes.join(". ");
+}
+
+interface Props {
+  rec: Recommendation;
+  units: Units;
+  currentS: number;
+  onSeek: (t: number) => void;
+}
+
+export function Itinerary({ rec, units, currentS, onSeek }: Props) {
+  const [all, setAll] = useState(false);
+  const items = useMemo(() => mergeSightings(rec, all ? 80 : 14), [rec, all]);
+  if (!items.length) return null;
+  return (
+    <section aria-labelledby="itinerary">
+      <h2 id="itinerary" className="mb-1 text-[17px] font-semibold">What you will pass</h2>
+      <p className="mb-2 text-[13px] text-muted">Times are after take-off. Select one to move the plane there.</p>
+      <ol>
+        {items.map((s) => {
+          const live = currentS >= s.window.startS && currentS <= s.window.endS;
+          const note = conditions(s);
+          return (
+            <li key={s.landmark.id} className="border-t border-line">
+              <button
+                className={`grid w-full grid-cols-[74px_1fr_auto] gap-x-3 px-1 py-2.5 text-left hover:bg-bg ${live ? "bg-bg" : ""}`}
+                aria-current={live ? "true" : undefined}
+                onClick={() => onSeek(s.window.bestS)}
+              >
+                <span className="font-mono text-[12.5px] leading-[23px] text-muted">{elapsed(s.window.bestS)}</span>
+                <span className="font-semibold">{s.landmark.name}</span>
+                <span className={`font-semibold ${s.both ? "" : s.side === "left" ? "text-port" : "text-stbd"}`}>{sideLabel(s)}</span>
+                <span className="col-span-2 col-start-2 text-[14px] text-muted">
+                  {s.landmark.description} {distance(s.window.distanceKm, units)} away, in view for about{" "}
+                  {elapsed(Math.max(60, s.window.endS - s.window.startS))}.{note && ` ${note}.`}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <button className="chip mt-3" onClick={() => setAll(!all)}>{all ? "Show the highlights" : "Show everything in view"}</button>
+    </section>
+  );
+}

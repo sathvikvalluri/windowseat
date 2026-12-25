@@ -1,0 +1,370 @@
+"use client";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type Airport, type Landmark, type Recommendation, type Side, distanceKm,
+  estimateTrajectory, sampleAt,
+} from "@/engine";
+import { loadAirports, loadLandmarks, loadTerrain } from "@/lib/client-data";
+import { DetailTerrain } from "@/lib/detail-terrain";
+import type { EngineRequest, EngineResponse } from "@/lib/engine.worker";
+import { explain } from "@/lib/explain";
+import { type Units, coordinates, distance, elapsed } from "@/lib/format";
+import type { Theme } from "@/lib/map-style";
+import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
+import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
+import { FlightStrip } from "./FlightStrip";
+import { Itinerary, conditions, mergeSightings, sideLabel } from "./Itinerary";
+import type { MapSighting } from "./MapView";
+import { SearchForm } from "./SearchForm";
+import { WindowView } from "./WindowView";
+
+const MapView = dynamic(() => import("./MapView"), { ssr: false });
+
+const EXAMPLES = [
+  { from: "SEA", to: "PDX", note: "volcanoes" },
+  { from: "ZRH", to: "MXP", note: "over the Alps" },
+  { from: "EWR", to: "SFO", note: "coast to coast" },
+];
+
+function useMedia(query: string): boolean {
+  return useSyncExternalStore(
+    (cb) => { const m = matchMedia(query); m.addEventListener("change", cb); return () => m.removeEventListener("change", cb); },
+    () => matchMedia(query).matches,
+    () => false,
+  );
+}
+
+function useStored(key: string): [string | null, (v: string) => void] {
+  const [value, setValue] = useState<string | null>(null);
+  useEffect(() => {
+    // Read after hydration so the server and client markup agree.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    try { setValue(localStorage.getItem(key)); } catch { /* storage may be blocked */ }
+  }, [key]);
+  return [value, (v) => { setValue(v); try { localStorage.setItem(key, v); } catch { /* same */ } }];
+}
+
+export function WindowSeat() {
+  const [airports, setAirports] = useState<Airport[] | null>(null);
+  const [landmarks, setLandmarks] = useState<Landmark[]>([]);
+  const [terrain, setTerrain] = useState<DetailTerrain | null>(null);
+  const [query, setQuery] = useState<FlightQuery | null>(null);
+  const [editing, setEditing] = useState(true);
+  const [answer, setAnswer] = useState<{ key: string; rec: Recommendation } | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+
+  const systemDark = useMedia("(prefers-color-scheme: dark)");
+  const [storedTheme, setStoredTheme] = useStored("theme");
+  const theme: Theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : systemDark ? "dark" : "light";
+  const [storedUnits, setUnits] = useStored("units");
+  const units: Units = storedUnits === "km" ? "km" : "mi";
+
+  useEffect(() => {
+    loadAirports().then((list) => {
+      setAirports(list);
+      const q = parseQuery(location.search);
+      if (q) { setQuery(q); setEditing(false); }
+    }).catch((e) => setFailure(e.message));
+    loadLandmarks().then(setLandmarks, () => {});
+    loadTerrain().then((grid) => setTerrain(new DetailTerrain(grid)), () => {});
+    const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(0); };
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, []);
+
+  const plan = useMemo(() => {
+    if (!query || !airports) return null;
+    const from = airports.find((a) => a.iata === query.from);
+    const to = airports.find((a) => a.iata === query.to);
+    if (!from || !to) return { error: "One of those airport codes isn't in the list." } as const;
+    const departureMs = zonedToUtc(query.date, query.time, from.timeZone);
+    if (departureMs === null) return { error: "That date or time isn't valid." } as const;
+    try {
+      return { from, to, departureMs, trajectory: estimateTrajectory(from, to) } as const;
+    } catch {
+      return { error: "Those airports are too close together to model a flight." } as const;
+    }
+  }, [query, airports]);
+  const flight = plan && !("error" in plan) ? plan : null;
+  const key = query ? toSearch(query) : "";
+
+  const worker = useRef<Worker | null>(null);
+  useEffect(() => {
+    if (!flight || !query) return;
+    worker.current ??= new Worker(new URL("../lib/engine.worker.ts", import.meta.url), { type: "module" });
+    const w = worker.current;
+    const id = Date.now() + Math.random();
+    const done = (e: MessageEvent<EngineResponse>) => {
+      if (e.data.id !== id) return;
+      if (e.data.ok) {
+        performance.measure("recommend", { start: performance.now() - e.data.ms, duration: e.data.ms });
+        setAnswer({ key, rec: e.data.result });
+        setFailure(null);
+      } else setFailure(e.data.error);
+    };
+    w.addEventListener("message", done);
+    w.postMessage({
+      id, from: flight.from, to: flight.to, departureMs: flight.departureMs, preferences: query.prefs,
+    } satisfies EngineRequest);
+    return () => w.removeEventListener("message", done);
+  }, [flight, query, key]);
+  useEffect(() => () => { worker.current?.terminate(); worker.current = null; }, []);
+
+  // While preferences recompute, keep showing the previous result for the same flight.
+  const sameFlight = (a: string, b: string) => a.replace(/&prefs=.*/, "") === b.replace(/&prefs=.*/, "");
+  const rec = answer && sameFlight(answer.key, key) ? answer.rec : null;
+
+  const duration = flight?.trajectory.durationS ?? 0;
+  useEffect(() => {
+    if (!playing || !duration) return;
+    // A whole flight plays in 40 to 90 seconds, whatever its length.
+    const rate = duration / Math.min(90, Math.max(40, duration / 200));
+    let last = performance.now();
+    let frame = requestAnimationFrame(function tick(now) {
+      const dt = Math.min(100, now - last) / 1000;
+      last = now;
+      setT((v) => {
+        const next = v + dt * rate;
+        if (next >= duration) { setPlaying(false); return duration; }
+        return next;
+      });
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing, duration]);
+
+  const state = useMemo(() => (flight ? sampleAt(flight.trajectory, t) : null), [flight, t]);
+  const go = useCallback((q: FlightQuery) => {
+    history.pushState(null, "", toSearch(q));
+    setQuery(q);
+    setEditing(false);
+    setT(0);
+    setPlaying(false);
+    setFailure(null);
+  }, []);
+  const seek = useCallback((s: number) => { setPlaying(false); setT(s); }, []);
+
+  const highlights = useMemo(() => (rec ? mergeSightings(rec, 40) : []), [rec]);
+  const nearKey = highlights.filter((s) => t >= s.window.startS && t <= s.window.endS).map((s) => s.landmark.id).join();
+  const mapSightings: MapSighting[] = useMemo(() => {
+    const near = new Set(nearKey.split(",").map(Number));
+    return highlights.map((s) => ({ ...s, near: nearKey !== "" && near.has(s.landmark.id) }));
+  }, [highlights, nearKey]);
+
+  const cities = useMemo(() => landmarks.filter((l) => l.category === "city"), [landmarks]);
+  const place = useMemo(() => {
+    if (!state) return "";
+    let best: Landmark | null = null;
+    let km = 100;
+    for (const c of cities) {
+      const p = c.points[0];
+      if (Math.abs(p.lat - state.lat) > 1.3) continue;
+      const d = distanceKm(state, p);
+      if (d < km) { km = d; best = c; }
+    }
+    const at = coordinates(state.lat, state.lon);
+    return best ? `${at}, near ${best.name}` : at;
+  }, [state, cities]);
+
+  // Name one thing to look for: a single peak or city says more than the range around it.
+  const inView = (side: Side) => {
+    const now = rec?.[side].sightings.filter((s) => t >= s.window.startS - 30 && t <= s.window.endS + 30) ?? [];
+    return now.find((s) => s.landmark.points.length === 1) ?? now[0];
+  };
+
+  const epochMs = flight ? flight.departureMs + t * 1000 : 0;
+  const problem = failure ?? (plan && "error" in plan ? plan.error : null);
+  const showForm = editing || !flight;
+
+  return (
+    <>
+      <div className="shell" data-state={flight ? "flight" : "search"}>
+        <main className="panel">
+          <header className="flex items-center justify-between px-6 pt-5">
+            <button className="code text-[17px]" onClick={() => { history.pushState(null, "", "/"); setQuery(null); setEditing(true); setPlaying(false); }}>
+              WindowSeat
+            </button>
+            <div className="flex gap-1 text-[14px]">
+              <button className="px-2 py-1.5 text-muted hover:text-ink" onClick={() => setUnits(units === "mi" ? "km" : "mi")}>
+                {units === "mi" ? "Use km" : "Use miles"}
+              </button>
+              <button className="px-2 py-1.5 text-muted hover:text-ink"
+                onClick={() => { const next = theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = next; setStoredTheme(next); }}>
+                {theme === "dark" ? "Light" : "Dark"}
+              </button>
+            </div>
+          </header>
+
+          <div className="grid gap-7 px-6 pb-10 pt-6">
+            {showForm && (
+              <section className="grid gap-5">
+                {!flight && (
+                  <div>
+                    <h1 className="display text-[38px]">Which side should you sit on?</h1>
+                    <p className="mt-3 text-muted">
+                      Enter your flight to see what passes each window, worked out from the route, the terrain and the sun.
+                    </p>
+                  </div>
+                )}
+                {airports ? <SearchForm key={key} airports={airports} initial={query} onSubmit={(q) => go({ ...q, prefs: query?.prefs ?? [] })} />
+                  : !problem && <p className="text-muted">Loading airports</p>}
+                {airports && !flight && (
+                  <div>
+                    <p className="label">Or try a daytime flight</p>
+                    <ul>
+                      {EXAMPLES.map((e) => (
+                        <li key={e.from} className="border-t border-line">
+                          <button className="flex w-full items-baseline gap-3 px-1 py-2.5 text-left hover:bg-bg"
+                            onClick={() => go({ from: e.from, to: e.to, date: new Date().toISOString().slice(0, 10), time: "11:00", prefs: [] })}>
+                            <span className="code">{e.from} to {e.to}</span>
+                            <span className="text-muted">{e.note}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </section>
+            )}
+            {problem && <p role="alert" className="rounded-md border border-line bg-field px-3 py-2">{problem}</p>}
+
+            {flight && query && state && (
+              <>
+                {!editing && (
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="code text-[19px]">{flight.from.iata} to {flight.to.iata}{query.flight && <span className="text-muted"> {query.flight}</span>}</p>
+                      <p className="text-[14px] text-muted">
+                        {localDay(flight.departureMs, flight.from.timeZone)}, {localTime(flight.departureMs, flight.from.timeZone)}{" "}
+                        {zoneName(flight.departureMs, flight.from.timeZone)}
+                        <span className="block">About {elapsed(duration)}, {distance(flight.trajectory.distanceKm, units)}</span>
+                      </p>
+                    </div>
+                    <button className="chip shrink-0" onClick={() => setEditing(true)}>Change</button>
+                  </div>
+                )}
+
+                <section aria-live="polite">
+                  {!rec ? !problem && <h1 className="display text-[38px] text-muted">Working out the view</h1> : <VerdictLine rec={rec} />}
+                </section>
+
+                <section aria-label="Compare sides" className="grid grid-cols-2 gap-5">
+                  {(["left", "right"] as const).map((side) => {
+                    const s = inView(side);
+                    return (
+                      <div key={side}>
+                        <div className="mb-2 flex items-baseline justify-between">
+                          <h2 className={`font-semibold ${side === "left" ? "text-port" : "text-stbd"}`}>{side === "left" ? "Left" : "Right"}</h2>
+                          <span className="font-mono text-[15px]" title="Scenic score, 0 to 100">{rec ? rec[side].score : "--"}</span>
+                        </div>
+                        <WindowView side={side} state={state} epochMs={epochMs} terrain={terrain} cities={cities} />
+                        <p className="mt-2 min-h-[42px] text-[14px] leading-snug">
+                          {s ? <>{s.landmark.name}<span className="block text-muted">{distance(s.window.distanceKm, units)} at its best</span></>
+                            : <span className="text-muted">No landmark in view</span>}
+                        </p>
+                      </div>
+                    );
+                  })}
+                  <p className="col-span-2 text-[13px] text-muted">
+                    Views are drawn from elevation data for {elapsed(t)} after take-off. They leave out clouds. Scores run from 0 to 100 and compare scenery, not certainty.
+                  </p>
+                </section>
+
+                {rec && (
+                  <ul className="grid gap-2">
+                    {explain(rec, units, query.prefs.includes("avoid-sun")).map((r) => <li key={r}>{r}</li>)}
+                  </ul>
+                )}
+
+                <fieldset>
+                  <legend className="mb-2 text-[17px] font-semibold">What matters to you</legend>
+                  <div className="flex flex-wrap gap-2">
+                    {PREFERENCES.map((p) => {
+                      const on = query.prefs.includes(p.id);
+                      return (
+                        <button key={p.id} type="button" className="chip" aria-pressed={on}
+                          onClick={() => {
+                            const q = { ...query, prefs: on ? query.prefs.filter((x) => x !== p.id) : [...query.prefs, p.id] };
+                            history.replaceState(null, "", toSearch(q));
+                            setQuery(q);
+                          }}>
+                          {p.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                {rec && <Itinerary rec={rec} units={units} currentS={t} onSeek={seek} />}
+
+                <section className="grid gap-3 text-[14px] text-muted">
+                  <button className="chip justify-self-start" onClick={() => print()}>Print flight guide</button>
+                  <p>
+                    This route is an estimate: the shortest path between the airports with a typical climb and descent. Airlines
+                    route around weather and traffic, and clouds can hide everything.
+                  </p>
+                </section>
+              </>
+            )}
+          </div>
+        </main>
+
+        <div className="stage">
+          <MapView theme={theme} trajectory={flight?.trajectory ?? null} from={flight?.from ?? null} to={flight?.to ?? null}
+            state={state} sightings={mapSightings} onPick={(s) => seek(s.window.bestS)} />
+          {flight && state && (
+            <FlightStrip trajectory={flight.trajectory} rec={rec} state={state} departureMs={flight.departureMs}
+              playing={playing} units={units} place={place} onSeek={seek}
+              onPlay={() => { if (!playing && t >= duration) setT(0); setPlaying(!playing); }} />
+          )}
+        </div>
+      </div>
+
+      {flight && rec && query && (
+        <div className="print-guide">
+          <h1 style={{ fontSize: "20pt", fontWeight: 700 }}>
+            {flight.from.city} to {flight.to.city}: {rec.side ? `sit on the ${rec.side}` : "either side"}
+          </h1>
+          <p>{query.flight} {localDay(flight.departureMs, flight.from.timeZone)}, {localTime(flight.departureMs, flight.from.timeZone)} local. About {elapsed(duration)}.</p>
+          {explain(rec, units, query.prefs.includes("avoid-sun")).map((r) => <p key={r}>{r}</p>)}
+          <table style={{ width: "100%", marginTop: "12pt", borderCollapse: "collapse" }}>
+            <thead><tr>{["After take-off", "Side", "Landmark", "Distance", "Notes"].map((h) => <th key={h} style={{ textAlign: "left", borderBottom: "1px solid #000" }}>{h}</th>)}</tr></thead>
+            <tbody>
+              {mergeSightings(rec, 30).map((s) => (
+                <tr key={s.landmark.id} style={{ borderBottom: "1px solid #bbb", breakInside: "avoid" }}>
+                  <td>{elapsed(s.window.bestS)}</td><td>{sideLabel(s)}</td><td>{s.landmark.name}</td>
+                  <td>{distance(s.window.distanceKm, units)}</td><td>{conditions(s)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ marginTop: "12pt" }}>Estimated route and times. Does not account for weather or the path actually flown.</p>
+        </div>
+      )}
+    </>
+  );
+}
+
+function VerdictLine({ rec }: { rec: Recommendation }) {
+  if (!rec.side) {
+    return (
+      <>
+        <h1 className="display text-[38px]">Either side works</h1>
+        <p className="mt-2 text-muted">{rec.sparse ? "There is little to see from this flight." : "Neither side has a meaningful advantage."}</p>
+      </>
+    );
+  }
+  const left = rec.side === "left";
+  return (
+    <>
+      <h1 className="display text-[38px]">Sit on the <span className={left ? "text-port" : "text-stbd"}>{rec.side}</span></h1>
+      <p className="mt-2 text-muted">
+        {rec.verdict === "clear" ? "A clear advantage." : "A slight advantage."}{" "}
+        {left ? "That is seat A." : "That is usually seat F on single-aisle jets, or J, K or L on wider ones."}
+      </p>
+    </>
+  );
+}

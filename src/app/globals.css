@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/*
+ * Port is red and starboard is green, as on every aircraft's wingtip lights.
+ * Those two colors always mean left and right here and are used for nothing else.
+ */
+:root {
+  color-scheme: light;
+  --bg: #e4ebec;
+  --panel: #f6f9f9;
+  --field: #ffffff;
+  --ink: #10242b;
+  --muted: #526770;
+  --line: #cbd6d9;
+  --port: #c2352b;
+  --stbd: #0a7452;
+  --sun: #9a6200;
+  --night: #b9c6cd;
+  --dusk: #e9c9a0;
+  --day: #dceaf0;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #081216; --panel: #0e1c21; --field: #15272d; --ink: #e6eef0; --muted: #93a8af; --line: #24393f;
+    --port: #ff7a6c; --stbd: #3ecf9a; --sun: #f2b544; --night: #0a161b; --dusk: #4a3524; --day: #1d3a45;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #081216; --panel: #0e1c21; --field: #15272d; --ink: #e6eef0; --muted: #93a8af; --line: #24393f;
+  --port: #ff7a6c; --stbd: #3ecf9a; --sun: #f2b544; --night: #0a161b; --dusk: #4a3524; --day: #1d3a45;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-field: var(--field);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-port: var(--port);
+  --color-stbd: var(--stbd);
+  --color-sun: var(--sun);
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+  --font-mono: "B612 Mono", ui-monospace, monospace;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.5;
+}
+button, select { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.display { font-stretch: 118%; font-weight: 640; letter-spacing: -0.015em; line-height: 1.02; text-wrap: balance; }
+.code { font-stretch: 112%; font-weight: 620; }
+
+.shell { display: grid; grid-template-columns: 428px minmax(0, 1fr); height: 100dvh; }
+.panel { background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; scrollbar-width: thin; }
+.stage { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); min-width: 0; min-height: 0; }
+
+.field {
+  width: 100%; min-height: 46px; padding: 6px 12px; background: var(--field); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; font: inherit;
+}
+.field:hover { border-color: var(--muted); }
+.field::placeholder { color: var(--muted); opacity: 1; }
+.label { display: block; margin-bottom: 4px; font-size: 13px; color: var(--muted); }
+
+.chip {
+  min-height: 34px; padding: 4px 12px; border: 1px solid var(--line); border-radius: 17px;
+  font-size: 14px; color: var(--ink); background: transparent;
+}
+.chip:hover { border-color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+
+.map-button {
+  min-height: 36px; padding: 0 12px; background: var(--panel); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px; font-size: 14px;
+}
+.map-button:hover { border-color: var(--muted); }
+.map-button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+
+/* An aircraft window: tall, softly squared, set in a molded frame. */
+.porthole {
+  position: relative; aspect-ratio: 0.72; border-radius: 46% / 34%; overflow: hidden;
+  border: 7px solid var(--field); box-shadow: 0 0 0 1px var(--line), inset 0 0 0 1px var(--line);
+}
+.porthole canvas { display: block; width: 100%; height: 100%; }
+
+.scrub { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.scrub:focus-visible + .scrub-focus { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.maplibregl-map { font: inherit; background: var(--bg); }
+.maplibregl-ctrl-attrib { font-size: 11px; }
+.maplibregl-ctrl-attrib a { color: inherit; }
+:root .maplibregl-ctrl.maplibregl-ctrl-attrib { background: var(--panel); color: var(--muted); }
+.print-guide { display: none; }
+
+@media (max-width: 900px) {
+  .shell { display: flex; flex-direction: column; height: auto; min-height: 100dvh; }
+  .stage { order: -1; height: 56dvh; border-bottom: 1px solid var(--line); }
+  .shell[data-state="search"] .stage { height: 34dvh; }
+  .panel { border-right: 0; overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+@media print {
+  .shell { display: none !important; }
+  .print-guide { display: block; color: #000; font-size: 11pt; }
+  body { background: #fff; }
+}
