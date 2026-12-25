@@ -1,0 +1,75 @@
+import { expect, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  // Tests must not depend on the public tile host, and the app must cope without it.
+  await page.route("https://s3.amazonaws.com/**", (r) => r.abort());
+  page.on("pageerror", (e) => { throw e; });
+});
+
+const SEA_PDX = "/?from=SEA&to=PDX&date=2026-06-20&time=11:00";
+
+test("search by airports ends in a recommendation @mobile", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("From").fill("seattle");
+  await page.getByRole("option", { name: /SEA/ }).click();
+  await page.getByLabel("To", { exact: true }).fill("pdx");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Date").fill("2026-06-20");
+  await page.getByLabel("Departs, local time").fill("11:00");
+  await page.getByRole("button", { name: "Find my side" }).click();
+  await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Mount Rainier/ })).toContainText("Left");
+  await expect(page).toHaveURL(/from=SEA&to=PDX/);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("search by flight number uses the bundled route list", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Flight number" }).click();
+  await page.getByLabel("Flight number", { exact: true }).last().fill("UA1");
+  await page.getByLabel("Departs, local time").fill("22:00");
+  await page.getByRole("button", { name: "Find my side" }).click();
+  await expect(page.getByText("SFO to SIN")).toBeVisible();
+});
+
+test("an unknown flight number explains what to do instead", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Flight number" }).click();
+  await page.getByLabel("Flight number", { exact: true }).last().fill("ZZ9999");
+  await page.getByLabel("Departs, local time").fill("10:00");
+  await page.getByRole("button", { name: "Find my side" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Search by airports instead" })).toBeVisible();
+});
+
+test("missing time is asked for", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Find my side" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "local departure time" })).toBeVisible();
+});
+
+test("scrubbing, playing and selecting a landmark move the plane", async ({ page }) => {
+  await page.goto(SEA_PDX);
+  await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
+  const slider = page.getByLabel("Position in flight");
+  await slider.fill("600");
+  await expect(slider).toHaveAttribute("aria-valuetext", /10 min after take-off/);
+  await page.getByRole("button", { name: /min Mount St\. Helens/ }).click();
+  await expect(slider).toHaveAttribute("aria-valuetext", /1[3-5] min after take-off/);
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(slider).toHaveAttribute("aria-valuetext", /(1[6-9]|2\d) min after take-off/, { timeout: 20_000 });
+});
+
+test("preferences are stored in the link and survive a reload", async ({ page }) => {
+  await page.goto(SEA_PDX);
+  await page.getByRole("button", { name: "Coasts and islands" }).click();
+  await expect(page).toHaveURL(/prefs=coasts/);
+  await expect(page.getByRole("heading", { name: "Sit on the right" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Sit on the right" })).toBeVisible();
+});
+
+test("a bad link fails politely", async ({ page }) => {
+  await page.goto("/?from=QQQ&to=PDX&date=2026-06-20&time=11:00");
+  await expect(page.getByText("One of those airport codes isn't in the list.")).toBeVisible();
+});
