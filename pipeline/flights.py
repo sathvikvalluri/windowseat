@@ -17,16 +17,17 @@ def dist(lat1, lon1, lat2, lon2):
     return 2 * R * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
-def airports():
+def airports(worldwide):
     rows = json.loads((OUT / "airports.json").read_text())["airports"]
-    rows = [a for a in rows if 24 < a[5] < 50 and -126 < a[6] < -66]
+    rows = [a for a in rows if worldwide or (24 < a[5] < 50 and -126 < a[6] < -66)]
     return [a[0] for a in rows], np.array([a[5] for a in rows]), np.array([a[6] for a in rows]), np.array([a[7] for a in rows])
 
 
 def load_flights(day):
     """Yield (from, to, t, lat, lon, altitude m) for flights seen from ground to ground."""
+    # Days ending in "-world" come from import_globe_history.py, the others from fetch_tracks.py.
     d = np.load(CACHE / "tracks" / f"{day}.npy")
-    codes, alat, alon, aelev = airports()
+    codes, alat, alon, aelev = airports(day.endswith("-world"))
     terrain = Terrain()
     rows = np.clip(((90 - d["lat"]) * 10).astype(int), 0, 1799)
     cols = (((d["lon"] + 180) * 10).astype(int)) % 3600

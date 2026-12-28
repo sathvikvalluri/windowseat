@@ -431,7 +431,7 @@ function RouteNote({ recorded }: { recorded: RecordedRoute | null }) {
       <p>
         {recorded.flights === 1
           ? `This route is a real flight recorded on ${longDate(recorded.date)}, the only one we have between these airports.`
-          : `This route is a real flight from ${longDate(recorded.date)}, the most typical of ${recorded.flights} recorded on three days in 2026.`}{" "}
+          : `This route is a real flight from ${longDate(recorded.date)}, the most typical of the ${recorded.flights} we have on record.`}{" "}
         Yours may go another way, and clouds can hide everything.
       </p>
       <p>

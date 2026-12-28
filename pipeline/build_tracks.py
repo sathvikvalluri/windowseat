@@ -5,6 +5,9 @@ others. Nothing is averaged, so every stored path was actually flown. Spread is 
 68th percentile of the other flights' distance from it.
 Output tracks/<FROM>.json: {TO: [flights, spreadKm, date, [min, lat, lon, alt, ...]]}
 with minutes in tenths, degrees in hundredths and altitude in tens of meters.
+
+Usage: build_tracks.py 2026-07-15 [...]        rebuild everything from these days
+       build_tracks.py --add 2026-10-14-world  keep what is there and add pairs that are missing
 """
 import json
 import shutil
@@ -77,8 +80,10 @@ def holdout(days, pos):
 
 def main():
     pos = {a[0]: (a[5], a[6]) for a in json.loads((OUT / "airports.json").read_text())["airports"]}
-    days = sys.argv[1:]
-    holdout(days, pos)
+    add = sys.argv[1] == "--add"
+    days = sys.argv[2:] if add else sys.argv[1:]
+    if not add:
+        holdout(days, pos)
     pairs = usable([(d, f) for d in days for f in load_flights(d)], pos)
     out, sizes = defaultdict(dict), []
     for (a, b), group in sorted(pairs.items()):
@@ -88,8 +93,17 @@ def main():
         flat = []
         for j in k:
             flat += [round(t[j] / 6), round(lat[j] * 100), round(lon[j] * 100), round(max(0, alt[j]) / 10)]
-        out[a][b] = [len(group), None if spread is None else round(spread), day, flat]
+        out[a][b] = [len(group), None if spread is None else round(spread), day.removesuffix("-world"), flat]
         sizes.append(len(k))
+    if add:
+        old = json.loads((OUT / "tracks" / "index.json").read_text())
+        days = sorted({*old["days"], *(d.removesuffix("-world") for d in days)})
+        before = sum(len(v) for v in out.values())
+        for a in old["from"]:
+            have = json.loads((OUT / "tracks" / f"{a}.json").read_text())
+            before -= len(have.keys() & out[a].keys())
+            out[a] = dict(sorted({**out[a], **have}.items()))
+        print(before, "pairs added")
     shutil.rmtree(OUT / "tracks", ignore_errors=True)
     for a, v in out.items():
         path = OUT / "tracks" / f"{a}.json"
