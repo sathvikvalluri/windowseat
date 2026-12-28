@@ -2,6 +2,7 @@
 import type { FeatureCollection, MultiPolygon, Polygon } from "geojson";
 import { useEffect, useRef, useState } from "react";
 import { type LatLon, type Sighting, type Trajectory, type TrajectorySample, destination, toRad } from "@/engine";
+import { dataUrl } from "@/lib/assets";
 import { type Theme, mapPalette } from "@/lib/map-style";
 
 const SIZE = 230;
@@ -22,7 +23,7 @@ export function PolarInset({ theme, trajectory, state, sightings }: {
   const [land, setLand] = useState<FeatureCollection<Polygon | MultiPolygon> | null>(null);
   useEffect(() => {
     let current = true;
-    fetch("/data/map/land.json").then((r) => r.json()).then((d) => { if (current) setLand(d); }, () => {});
+    fetch(dataUrl("map/land.json")).then((r) => r.json()).then((d) => { if (current) setLand(d); }, () => {});
     return () => { current = false; };
   }, []);
 

@@ -17,6 +17,7 @@ import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query
 import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
 import { FlightStrip } from "./FlightStrip";
 import { Itinerary, conditions, mergeSightings, sideLabel } from "./Itinerary";
+import { SaveButton, SavedList, useOfflineSupport } from "./Offline";
 import type { MapSighting } from "./MapView";
 import { RunwayChoice } from "./RunwayChoice";
 import { SearchForm } from "./SearchForm";
@@ -62,6 +63,8 @@ export function WindowSeat() {
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
 
+  useOfflineSupport();
+
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   const [storedTheme, setStoredTheme] = useStored("theme");
   const theme: Theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : systemDark ? "dark" : "light";
@@ -70,6 +73,7 @@ export function WindowSeat() {
 
   // Start the worker and the route download first: once the map starts drawing, it holds up everything else.
   const worker = useRef<Worker | null>(null);
+  const workerFiles = useRef<string[]>([]);
   useEffect(() => {
     worker.current = new Worker(new URL("../lib/engine.worker.ts", import.meta.url), { type: "module" });
     worker.current.onerror = () => setFailure("The recommendation could not start. Reload the page to try again.");
@@ -127,6 +131,7 @@ export function WindowSeat() {
       if (e.data.id !== id) return;
       if (e.data.ok) {
         performance.measure("recommend", { start: performance.now() - e.data.ms, duration: e.data.ms });
+        workerFiles.current = e.data.files;
         setAnswer({ key, rec: e.data.result });
         setFailure(null);
       } else setFailure(e.data.error);
@@ -247,6 +252,7 @@ export function WindowSeat() {
                 )}
                 {airports ? <SearchForm key={key} airports={airports} initial={query} onSubmit={(q) => go({ ...q, prefs: query?.prefs ?? [] })} />
                   : !problem && <p className="text-muted">Loading airports</p>}
+                {airports && !flight && <SavedList onOpen={(search) => { const q = parseQuery(search); if (q) go(q); }} />}
                 {airports && !flight && (
                   <div>
                     <p className="label">Or try a daytime flight</p>
@@ -336,7 +342,17 @@ export function WindowSeat() {
                 {rec && <Itinerary rec={rec} units={units} currentS={t} photos={photos} onSeek={seek} />}
 
                 <section className="grid gap-3 text-[14px] text-muted">
-                  <button className="chip justify-self-start" onClick={() => print()}>Print flight guide</button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SaveButton key={key} search={key} ready={!!rec && answer?.key === key} input={() => ({
+                      flight: { search: key, from: flight.from.iata, to: flight.to.iata, date: query.date, time: query.time,
+                        verdict: rec?.side ? `sit on the ${rec.side}` : "either side" },
+                      trajectory: flight.trajectory,
+                      recorded: !!flight.recorded,
+                      photoFiles: rec ? mergeSightings(rec, 80).flatMap((x) => photos[x.landmark.id]?.[0] ?? []) : [],
+                      workerFiles: workerFiles.current,
+                    })} />
+                    <button className="chip" onClick={() => print()}>Print flight guide</button>
+                  </div>
                   <RouteNote recorded={flight.recorded} />
                 </section>
               </>

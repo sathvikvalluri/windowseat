@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import type { Recommendation, Sighting } from "@/engine";
+import { dataUrl } from "@/lib/assets";
 import type { Photo } from "@/lib/client-data";
 import { type Units, distance, elapsed } from "@/lib/format";
 
@@ -87,7 +88,7 @@ function PhotoFigure({ photo, name }: { photo: Photo; name: string }) {
     <figure className="mb-3 ml-[86px] mr-1">
       {/* Already sized and compressed by the pipeline, so no image service is needed. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={`/data/photos/${file}`} alt={name} loading="lazy" className="aspect-[3/2] w-full rounded-md bg-bg object-cover" />
+      <img src={dataUrl(`photos/${file}`)} alt={name} loading="lazy" className="aspect-[3/2] w-full rounded-md bg-bg object-cover" />
       <figcaption className="mt-1 text-[12px] text-muted">
         <a className="underline" href={source}>{creator}</a>,{" "}
         {licenseUrl ? <a className="underline" href={licenseUrl}>{license}</a> : license}, resized

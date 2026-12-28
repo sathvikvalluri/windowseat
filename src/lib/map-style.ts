@@ -1,4 +1,5 @@
 import type { ExpressionSpecification, StyleSpecification } from "maplibre-gl";
+import { dataUrl } from "./assets";
 
 export type Theme = "light" | "dark";
 
@@ -42,7 +43,7 @@ export function mapStyle(theme: Theme): StyleSpecification {
     attribution:
       '<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles data sources</a>, <a href="https://www.naturalearthdata.com/">Natural Earth</a>',
   };
-  const geo = (name: string) => ({ type: "geojson" as const, data: `/data/map/${name}.json`, tolerance: 0.3 });
+  const geo = (name: string) => ({ type: "geojson" as const, data: dataUrl(`map/${name}.json`), tolerance: 0.3 });
   return {
     version: 8,
     projection: { type: "globe" },

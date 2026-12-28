@@ -10,6 +10,8 @@ export default defineConfig({
   workers: 2,
   retries: process.env.CI ? 1 : 0,
   use: {
+    // The offline test turns this back on; elsewhere it would bypass request interception.
+    serviceWorkers: "block",
     baseURL: "http://localhost:3100",
     trace: "retain-on-failure",
     launchOptions: { executablePath, args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] },

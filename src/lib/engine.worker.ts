@@ -13,7 +13,7 @@ export interface EngineRequest {
   preferences: Preference[];
 }
 export type EngineResponse =
-  | { id: number; ok: true; result: Recommendation; ms: number }
+  | { id: number; ok: true; result: Recommendation; ms: number; files: string[] }
   | { id: number; ok: false; error: string };
 
 // Start loading before the first request. A failure is retried, and reported, by the request itself.
@@ -36,7 +36,9 @@ self.onmessage = async (e: MessageEvent<EngineRequest>) => {
         arrival: known.arrivalDeg === undefined ? decodeRunways(runways, to.iata) : undefined,
       },
     });
-    self.postMessage({ id, ok: true, result, ms: performance.now() - t } satisfies EngineResponse);
+    // Scripts loaded here do not show up in the page's own list, and offline saving needs them.
+    const files = [self.location.href, ...performance.getEntriesByType("resource").map((r) => r.name)];
+    self.postMessage({ id, ok: true, result, ms: performance.now() - t, files } satisfies EngineResponse);
   } catch (err) {
     self.postMessage({ id, ok: false, error: err instanceof Error ? err.message : String(err) } satisfies EngineResponse);
   }

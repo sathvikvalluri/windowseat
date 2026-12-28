@@ -1,6 +1,7 @@
 import { NearTerrain, TerrainGrid } from "@/engine";
 import { type AirportFile, type LandmarkFile, type RunwayFile, decodeAirports, decodeLandmarks } from "./decode";
 import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
+import { dataUrl } from "./assets";
 import { type Airlines, bundledRoutes } from "./flights";
 
 async function get(url: string): Promise<Response> {
@@ -24,37 +25,37 @@ async function binary(url: string): Promise<Uint8Array> {
 }
 
 export const loadAirports = once(async () =>
-  decodeAirports((await (await get("/data/airports.json")).json()) as AirportFile));
+  decodeAirports((await (await get(dataUrl("airports.json"))).json()) as AirportFile));
 
 export const loadLandmarks = once(async () =>
-  decodeLandmarks((await (await get("/data/landmarks.json")).json()) as LandmarkFile));
+  decodeLandmarks((await (await get(dataUrl("landmarks.json"))).json()) as LandmarkFile));
 
 export const loadTerrain = once(async () => {
   const [elev, water] = await Promise.all([
-    binary("/data/terrain-elev.bin.gz"),
-    binary("/data/terrain-water.bin.gz"),
+    binary(dataUrl("terrain-elev.bin.gz")),
+    binary(dataUrl("terrain-water.bin.gz")),
   ]);
   return new TerrainGrid(elev, water);
 });
 
-export const loadRunways = once(async () => (await (await get("/data/runways.json")).json()) as RunwayFile);
+export const loadRunways = once(async () => (await (await get(dataUrl("runways.json"))).json()) as RunwayFile);
 
-const loadNearIndex = once(async () => new Set((await (await get("/data/terrain-near/index.json")).json()) as string[]));
+const loadNearIndex = once(async () => new Set((await (await get(dataUrl("terrain-near/index.json"))).json()) as string[]));
 
 /** Finer terrain for those of the given airports that have high ground nearby. */
 export async function loadNearTerrain(codes: string[]): Promise<NearTerrain[]> {
   const index = await loadNearIndex();
   return Promise.all(codes.filter((c) => index.has(c)).map(async (c) =>
-    new NearTerrain(new Uint8Array(await (await get(`/data/terrain-near/${c}.bin`)).arrayBuffer()))));
+    new NearTerrain(new Uint8Array(await (await get(dataUrl(`terrain-near/${c}.bin`))).arrayBuffer()))));
 }
 
 const loadTrackIndex = once(async () =>
-  new Set(((await (await get("/data/tracks/index.json")).json()) as { from: string[] }).from));
+  new Set(((await (await get(dataUrl("tracks/index.json"))).json()) as { from: string[] }).from));
 
 const trackFiles = new Map<string, () => Promise<TrackFile>>();
 function loadTrackFile(from: string): Promise<TrackFile> {
   let load = trackFiles.get(from);
-  if (!load) trackFiles.set(from, load = once(async () => (await (await get(`/data/tracks/${from}.json`)).json()) as TrackFile));
+  if (!load) trackFiles.set(from, load = once(async () => (await (await get(dataUrl(`tracks/${from}.json`))).json()) as TrackFile));
   return load();
 }
 
@@ -71,11 +72,11 @@ export async function loadRecordedRoute(from: string, to: string): Promise<Recor
 
 /** Landmark index to [file, creator, license, license link, source page]. */
 export type Photo = [file: string, creator: string, license: string, licenseUrl: string, source: string];
-export const loadPhotos = once(async () => (await (await get("/data/photos.json")).json()) as Record<string, Photo>);
+export const loadPhotos = once(async () => (await (await get(dataUrl("photos.json"))).json()) as Record<string, Photo>);
 
-const loadAirlines = once(async () => (await (await get("/data/airlines.json")).json()) as Airlines);
+const loadAirlines = once(async () => (await (await get(dataUrl("airlines.json"))).json()) as Airlines);
 
 export const flightRoutes = bundledRoutes(
   loadAirlines,
-  async (icao) => (await (await get(`/data/routes/${encodeURIComponent(icao)}.json`)).json()) as Record<string, string>,
+  async (icao) => (await (await get(dataUrl(`routes/${encodeURIComponent(icao)}.json`))).json()) as Record<string, string>,
 );

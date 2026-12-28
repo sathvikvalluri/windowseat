@@ -1,3 +1,5 @@
+import { dataUrl } from "./assets";
+
 /**
  * Terrain tiles for the map. They come from a public host with no uptime promise, so the app
  * also carries its own coarse copy (zoom 0 to 4) and enlarges it when the host cannot be reached.
@@ -73,7 +75,7 @@ async function pixels(source: ArrayBuffer): Promise<ImageData> {
 
 async function fromApp(z: number, x: number, y: number, signal: AbortSignal): Promise<ImageBitmap | ArrayBuffer> {
   const steps = Math.max(0, z - LOCAL_MAX_ZOOM);
-  const res = await fetch(`/data/terrain-tiles/${z - steps}/${x >> steps}/${y >> steps}.png`, { signal });
+  const res = await fetch(dataUrl(`terrain-tiles/${z - steps}/${x >> steps}/${y >> steps}.png`), { signal });
   if (!res.ok) throw new Error(`No terrain tile (${res.status})`);
   if (!steps) return res.arrayBuffer();
   const part = 2 ** steps;
