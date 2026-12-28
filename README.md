@@ -44,20 +44,44 @@ Recorded paths and photos are separate steps, because they download a lot (about
 
 ```sh
 cd pipeline
-../.venv/bin/python fetch_tracks.py 2026-07-15 2026-10-14 2026-12-16
-../.venv/bin/python build_tracks.py 2026-07-15 2026-10-14 2026-12-16
+days="2026-01-21 2026-03-11 2026-04-22 2026-06-10 2026-07-15 2026-09-09 2026-10-14 2026-12-16"
+../.venv/bin/python fetch_tracks.py $days
+../.venv/bin/python build_tracks.py $days
+../.venv/bin/python build_runways.py $days # runway directions and how often each is used
 ../.venv/bin/python build_photos.py        # after build_landmarks.py
 cd .. && npx tsx scripts/accuracy.ts       # recommendation accuracy on held-out flights
 ```
+
+For recorded paths outside the US, open the Actions tab on GitHub, choose "Import worldwide flight paths" and run it. It adds
+missing airport pairs on a new branch for you to review. It has been tested on a made-up archive in the published format, not on
+a real one yet.
+
+## Put it online
+
+The app is a static page plus files, with one small optional endpoint. It needs no database, keys or environment variables.
+
+On Vercel: import the repository, keep the detected Next.js settings and deploy. The free Hobby plan is for personal,
+non-commercial use. Any host that runs Node 22 or Docker works too.
+
+To count visits and catch errors, set `NEXT_PUBLIC_TELEMETRY=on` and redeploy. The app then sends "opened", "answer shown",
+"saved offline" and error messages to `/api/events`, which writes them to the host's log. It sends no cookies, identifiers,
+airports or dates, and respects Do Not Track and Global Privacy Control. It is off by default.
+
+## Use it in the air
+
+Choose "Save for offline" on a flight, then open WindowSeat in the same browser with no connection. A short flight takes about
+15 MB. Window views are drawn with less detail offline.
 
 ## Read more
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): feasibility, design decisions and the mathematics
 - [DATA_SOURCES.md](DATA_SOURCES.md): sources, licenses and what was ruled out
 - [ROADMAP.md](ROADMAP.md): what is done and what is next
+- [studies/README.md](studies/README.md): how to check the app on real flights
 
 ## What it does not know
 
-Within the contiguous US, 5,080 airport pairs (each direction counted) use a real recorded flight from one of three days in 2026.
-Every other route is an estimate: the shortest path with a typical climb and descent. There is no live flight data, weather or clouds, and flight numbers come from a community
-list without times. The app says so wherever it matters.
+Within the contiguous US, 5,844 airport pairs (each direction counted) use a real recorded flight from one of eight days in 2026.
+Every other route is an estimate: the shortest path with a typical climb and descent. The app does not know which runway will be
+in use, so it tests the likely directions unless you choose one. There is no live flight data, weather or clouds, and flight
+numbers come from a community list without times. The app says so wherever it matters.

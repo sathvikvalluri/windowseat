@@ -1,33 +1,46 @@
 # Roadmap
 
+Everything that could be built and tested here is done. What is left needs a person, a real flight or an account.
+
+## Left to do
+
+- [ ] **Deploy.** Import the repository into Vercel (see "Put it online" in the README), then open the site on a phone.
+- [ ] **Import worldwide paths.** Run "Import worldwide flight paths" from the Actions tab and review the branch it makes. Until then,
+  routes outside the contiguous US are estimates.
+- [ ] **Passenger study.** Collect sightings from at least 30 real flights, as described in `studies/README.md`. This is the only
+  check that the chosen side is the better one.
+- [ ] **Scoring weights.** Photos suggest people care more about nearby sights than the score does. Settle this with the passenger study
+  before changing the weights.
+- [ ] **Usability and screen readers.** Try the five tasks in `studies/README.md` with five people, and one session each with VoiceOver
+  and TalkBack. Automatic checks cannot judge whether the page makes sense when heard.
+- [ ] **Licenses before a commercial launch.** See the notes in `DATA_SOURCES.md`.
+
 ## Phase 1: working product (done)
 
 - [x] Data research, architecture, repository, CI
 - [x] Airport search and flight-number lookup
 - [x] Estimated trajectory, interactive globe, scrubbing and playback
 - [x] Deterministic recommendation with explanations and an "either side" result
+- [x] Sunlight and sunset, preferences, timeline, terrain obstruction, 3D terrain, printable guide, themes, mobile layout
 
-Finished early from later phases: sunlight and sunset, preferences, timeline, terrain obstruction, 3D terrain, printable guide,
-light and dark themes, mobile layout.
-
-## Phase 2: better answers
+## Phase 2: better answers (done)
 
 - [x] Licensed landmark photos from Wikimedia Commons with credits
-- [ ] More landmarks outside North America and Europe; review Natural Earth names and importance
-- [ ] Per-landmark sunlight, moonlight, and finer terrain checks near airports
-- [ ] Departure and arrival runway directions, which decide the first and last minutes of view
+- [x] More landmarks outside North America and Europe, corrected names, and importance balanced by how well known a place is
+- [x] Sunlight at each landmark, moonlight, and finer terrain checks near airports
+- [x] Departure and arrival runway directions
 
-## Phase 3: real flights and offline
+## Phase 3: real flights and offline (built; import and deploy are left)
 
-- [x] Recorded paths for the contiguous US, with a measured path spread and a held-out accuracy test
-- [ ] Recorded paths outside the US, from the raw adsb.lol archives; more days, to cover seasons and winds
-- [ ] Save itineraries and open them offline with a service worker
-- [ ] Render polar regions properly (web map tiles stop at 85 degrees)
-- [ ] Choose hosting and deploy
+- [x] Recorded paths for the contiguous US from eight days across 2026, with a held-out accuracy test
+- [x] Importer for worldwide paths, tested on a made-up archive
+- [x] Save flights and open them offline
+- [x] Polar regions
+- [x] Ready to host
 
-## Phase 4: launch
+## Phase 4: launch (built; the studies with people are left)
 
-- [ ] Accuracy study: compare predictions with geotagged window-seat photos
-- [ ] Screen-reader and keyboard audit, usability sessions
-- [ ] Privacy-friendly analytics and error monitoring
-- [ ] Mirror terrain tiles or add a fallback host
+- [x] Check against geotagged photos taken from aircraft, and a tool for passenger sightings
+- [x] Automatic accessibility audit, keyboard-only use, 400% zoom
+- [x] Optional private counts and error reports
+- [x] Bundled fallback for terrain tiles

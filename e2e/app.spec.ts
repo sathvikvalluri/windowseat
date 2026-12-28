@@ -89,3 +89,18 @@ test("landmark photos load and carry credit", async ({ page }) => {
   await expect.poll(() => photo.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(200);
   await expect(page.getByRole("figure").filter({ has: photo })).toContainText(/CC|Public domain/);
 });
+
+test("a known runway is used and kept in the link", async ({ page }) => {
+  await page.goto(SEA_PDX);
+  await page.getByLabel("Leaving SEA").selectOption({ label: "Toward the north (34C/34L/34R)" });
+  await expect(page).toHaveURL(/dep=0/);
+  await expect(page.getByText("Heading").locator("..")).toContainText(/00\d°|35\d°/);
+  await page.getByLabel("Leaving SEA").selectOption({ label: "Toward the south (16C/16L/16R)" });
+  await expect(page.getByText("Heading").locator("..")).toContainText(/1[78]\d°/);
+});
+
+test("a polar flight gets a view from above the pole", async ({ page }) => {
+  await page.goto("/?from=JFK&to=HKG&date=2026-06-20&time=11:00");
+  await page.getByLabel("Position in flight").fill("23400");
+  await expect(page.getByRole("img", { name: "The flight seen from above the North Pole" })).toBeVisible();
+});

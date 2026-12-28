@@ -18,6 +18,8 @@ Recommends the left or right side of a plane from geometry. Read ARCHITECTURE.md
   instants. Convert only in `src/lib/format.ts` and `src/lib/time.ts`.
 - Bearings are clockwise from true north. A relative bearing of 0 to 180 is the right side.
 - Wrap longitude differences with `norm180`; do not subtract longitudes directly.
+- Address files in `public/data` with `dataUrl()`, which adds the version that makes caching safe.
+- Cache names in `public/sw.js` and `src/lib/offline.ts` must match.
 - `public/data` is generated. Edit `pipeline/` and run `pipeline/run.sh`, never the output.
 - Interface text is plain, short and in sentence case.
 
