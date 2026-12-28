@@ -1,5 +1,5 @@
-import { TerrainGrid } from "@/engine";
-import { type AirportFile, type LandmarkFile, decodeAirports, decodeLandmarks } from "./decode";
+import { NearTerrain, TerrainGrid } from "@/engine";
+import { type AirportFile, type LandmarkFile, type RunwayFile, decodeAirports, decodeLandmarks } from "./decode";
 import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
 import { type Airlines, bundledRoutes } from "./flights";
 
@@ -36,6 +36,17 @@ export const loadTerrain = once(async () => {
   ]);
   return new TerrainGrid(elev, water);
 });
+
+export const loadRunways = once(async () => (await (await get("/data/runways.json")).json()) as RunwayFile);
+
+const loadNearIndex = once(async () => new Set((await (await get("/data/terrain-near/index.json")).json()) as string[]));
+
+/** Finer terrain for those of the given airports that have high ground nearby. */
+export async function loadNearTerrain(codes: string[]): Promise<NearTerrain[]> {
+  const index = await loadNearIndex();
+  return Promise.all(codes.filter((c) => index.has(c)).map(async (c) =>
+    new NearTerrain(new Uint8Array(await (await get(`/data/terrain-near/${c}.bin`)).arrayBuffer()))));
+}
 
 const loadTrackIndex = once(async () =>
   new Set(((await (await get("/data/tracks/index.json")).json()) as { from: string[] }).from));

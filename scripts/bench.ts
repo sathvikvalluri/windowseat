@@ -2,7 +2,7 @@
 import { estimateTrajectory, recommend } from "@/engine";
 import { explain } from "@/lib/explain";
 import { zonedToUtc } from "@/lib/time";
-import { loadAirports, loadLandmarks, loadTerrain } from "./data-node";
+import { airportInputs, loadAirports, loadLandmarks, loadTerrain } from "./data-node";
 
 const time = <T>(f: () => T): [T, number] => {
   const t = performance.now();
@@ -30,7 +30,7 @@ for (const [from, to] of [["EWR", "SFO"], ["SEA", "PDX"], ["LHR", "FCO"], ["JFK"
   let r!: ReturnType<typeof recommend>;
   for (let i = 0; i < 12; i++) {
     const [tr, x] = time(() => estimateTrajectory(A, B));
-    const [res, y] = time(() => recommend({ trajectory: tr, departureMs, landmarks, terrain }));
+    const [res, y] = time(() => recommend({ trajectory: tr, departureMs, landmarks, terrain, ...airportInputs(from, to) }));
     if (i >= 2) { route.push(x); rec.push(y); }
     r = res;
   }

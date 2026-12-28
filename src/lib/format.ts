@@ -12,6 +12,9 @@ export function elapsed(seconds: number): string {
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
+const POINTS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"];
+export const compass = (deg: number) => POINTS[Math.round(deg / 45) % 8];
+
 export function coordinates(lat: number, lon: number): string {
   return `${Math.abs(lat).toFixed(1)}°${lat >= 0 ? "N" : "S"} ${Math.abs(lon).toFixed(1)}°${lon >= 0 ? "E" : "W"}`;
 }

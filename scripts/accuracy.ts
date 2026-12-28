@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { type Recommendation, type Trajectory, estimateTrajectory, recommend, trajectoryFromFixes } from "@/engine";
 import { zonedToUtc } from "@/lib/time";
-import { loadAirports, loadLandmarks, loadTerrain } from "./data-node";
+import { airportInputs, loadAirports, loadLandmarks, loadTerrain } from "./data-node";
 
 type Fix = [number, number, number, number];
 interface Case { from: string; to: string; n: number; spread: number | null; typical: Fix[]; actual: Fix[] }
@@ -17,7 +17,7 @@ const landmarks = loadLandmarks();
 const terrain = loadTerrain();
 const fixes = (f: Fix[]) => f.map(([t, lat, lon, altM]) => ({ t, lat, lon, altM }));
 
-const tally = { estimate: newTally(), recorded: newTally() };
+const tally = { estimate: newTally(), recorded: newTally(), "estimate, one path near airports": newTally(), "recorded, one path near airports": newTally() };
 function newTally() {
   return { decided: 0, right: 0, clear: 0, clearRight: 0, truthSided: 0, sideRight: 0, sideWrong: 0 };
 }
@@ -40,12 +40,18 @@ function add(t: ReturnType<typeof newTally>, guess: Recommendation, truth: Recom
 for (const c of cases) {
   const from = by.get(c.from)!;
   const departureMs = zonedToUtc("2026-06-20", "11:00", from.timeZone)!;
-  const run = (trajectory: Trajectory) => recommend({ trajectory, departureMs, landmarks, terrain });
+  const { runways, nearTerrain } = airportInputs(c.from, c.to);
+  const run = (trajectory: Trajectory, withRunways = true) =>
+    recommend({ trajectory, departureMs, landmarks, terrain, nearTerrain, runways: withRunways ? runways : undefined });
   // The flown path is known, so its own uncertainty is close to zero.
   const flown = { ...trajectoryFromFixes(fixes(c.actual)), crossTrackSigmaKm: () => 0.5 };
-  const truth = run(flown);
-  add(tally.estimate, run(estimateTrajectory(from, by.get(c.to)!)), truth);
-  add(tally.recorded, run(trajectoryFromFixes(fixes(c.typical), c.n >= 3 ? (c.spread ?? undefined) : undefined)), truth);
+  const truth = run(flown, false);
+  const estimate = estimateTrajectory(from, by.get(c.to)!);
+  const typical = trajectoryFromFixes(fixes(c.typical), c.n >= 3 ? (c.spread ?? undefined) : undefined);
+  add(tally.estimate, run(estimate), truth);
+  add(tally.recorded, run(typical), truth);
+  add(tally["estimate, one path near airports"], run(estimate, false), truth);
+  add(tally["recorded, one path near airports"], run(typical, false), truth);
 }
 const pct = (a: number, b: number) => `${a}/${b} (${((100 * a) / b).toFixed(0)}%)`;
 console.log(`${cases.length} held-out flights`);

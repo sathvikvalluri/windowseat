@@ -21,6 +21,17 @@ export interface Airport extends LatLon {
   size: number;
 }
 
+/** One direction in which an airport's runways can be used. */
+export interface RunwayDirection {
+  /** Direction of travel along the runway, true degrees. */
+  headingDeg: number;
+  /** Runway names, such as "34L/34R". */
+  names: string;
+  /** Share of recorded take-offs and landings that used it, or null when not measured. */
+  departureShare: number | null;
+  arrivalShare: number | null;
+}
+
 export interface TrajectorySample extends LatLon {
   /** Seconds after take-off. */
   t: number;
@@ -72,7 +83,10 @@ export interface ViewingWindow {
   relativeBearingDeg: number;
   /** Degrees below the horizontal. */
   depressionDeg: number;
+  /** Height of the sun at the landmark, not at the aircraft. */
   sunElevationDeg: number;
+  /** How the landmark is lit when it is best seen. */
+  light: "front" | "side" | "back" | "low" | "moon" | "dark";
   /** Direction from aircraft to landmark, true degrees. */
   bearingDeg: number;
   point: LandmarkPoint;
@@ -86,6 +100,8 @@ export interface Sighting {
   value: number;
   /** Share of plausible paths (0 to 1) that keep the landmark on this side. */
   pathAgreement: number;
+  /** Seen so close to an airport that the runway in use decides the side. */
+  runwayDependent: boolean;
   /** Also worth seeing from the other side. */
   both: boolean;
 }

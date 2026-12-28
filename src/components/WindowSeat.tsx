@@ -5,9 +5,10 @@ import {
   type Airport, type Landmark, type Recommendation, type Side, distanceKm,
   sampleAt,
 } from "@/engine";
-import { type Photo, loadAirports, loadLandmarks, loadPhotos, loadRecordedRoute, loadTerrain } from "@/lib/client-data";
+import { type Photo, loadAirports, loadLandmarks, loadPhotos, loadRecordedRoute, loadRunways, loadTerrain } from "@/lib/client-data";
 import { DetailTerrain } from "@/lib/detail-terrain";
 import type { EngineRequest, EngineResponse } from "@/lib/engine.worker";
+import { type RunwayFile, decodeRunways } from "@/lib/decode";
 import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
@@ -17,6 +18,7 @@ import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
 import { FlightStrip } from "./FlightStrip";
 import { Itinerary, conditions, mergeSightings, sideLabel } from "./Itinerary";
 import type { MapSighting } from "./MapView";
+import { RunwayChoice } from "./RunwayChoice";
 import { SearchForm } from "./SearchForm";
 import { WindowView } from "./WindowView";
 
@@ -54,6 +56,7 @@ export function WindowSeat() {
   const [editing, setEditing] = useState(true);
   const [answer, setAnswer] = useState<{ key: string; rec: Recommendation } | null>(null);
   const [photos, setPhotos] = useState<Record<string, Photo>>({});
+  const [runways, setRunways] = useState<RunwayFile>({});
   const [route, setRoute] = useState<{ key: string; recorded: RecordedRoute | null } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [t, setT] = useState(0);
@@ -83,6 +86,7 @@ export function WindowSeat() {
     }).catch((e) => setFailure(e.message));
     loadLandmarks().then(setLandmarks, () => {});
     loadPhotos().then(setPhotos, () => {});
+    loadRunways().then(setRunways, () => {});
     loadTerrain().then((grid) => setTerrain(new DetailTerrain(grid)), () => {});
     const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(0); };
     addEventListener("popstate", back);
@@ -105,8 +109,9 @@ export function WindowSeat() {
     if (!from || !to) return { error: "One of those airport codes isn't in the list." } as const;
     const departureMs = zonedToUtc(query.date, query.time, from.timeZone);
     if (departureMs === null) return { error: "That date or time isn't valid." } as const;
+    const known = { departureDeg: query.departureRunway, arrivalDeg: query.arrivalRunway };
     try {
-      return { from, to, departureMs, recorded: route.recorded, trajectory: planTrajectory(from, to, route.recorded) } as const;
+      return { from, to, departureMs, known, recorded: route.recorded, trajectory: planTrajectory(from, to, route.recorded, known) } as const;
     } catch {
       return { error: "Those airports are too close together to model a flight." } as const;
     }
@@ -128,13 +133,13 @@ export function WindowSeat() {
     };
     w.addEventListener("message", done);
     w.postMessage({
-      id, from: flight.from, to: flight.to, recorded: flight.recorded, departureMs: flight.departureMs, preferences: query.prefs,
+      id, from: flight.from, to: flight.to, recorded: flight.recorded, known: flight.known, departureMs: flight.departureMs, preferences: query.prefs,
     } satisfies EngineRequest);
     return () => w.removeEventListener("message", done);
   }, [flight, query, key]);
 
   // While preferences recompute, keep showing the previous result for the same flight.
-  const sameFlight = (a: string, b: string) => a.replace(/&prefs=.*/, "") === b.replace(/&prefs=.*/, "");
+  const sameFlight = (a: string, b: string) => a.replace(/&(dep|arr|prefs)=.*/, "") === b.replace(/&(dep|arr|prefs)=.*/, "");
   const rec = answer && sameFlight(answer.key, key) ? answer.rec : null;
 
   const duration = flight?.trajectory.durationS ?? 0;
@@ -165,6 +170,13 @@ export function WindowSeat() {
     setPlaying(false);
     setFailure(null);
   }, []);
+  /** Change something about the same flight without adding to the browser history. */
+  const refine = (change: Partial<FlightQuery>) => {
+    if (!query) return;
+    const q = { ...query, ...change };
+    history.replaceState(null, "", toSearch(q));
+    setQuery(q);
+  };
   const seek = useCallback((s: number) => { setPlaying(false); setT(s); }, []);
 
   const highlights = useMemo(() => (rec ? mergeSightings(rec, 40) : []), [rec]);
@@ -310,17 +322,16 @@ export function WindowSeat() {
                       const on = query.prefs.includes(p.id);
                       return (
                         <button key={p.id} type="button" className="chip" aria-pressed={on}
-                          onClick={() => {
-                            const q = { ...query, prefs: on ? query.prefs.filter((x) => x !== p.id) : [...query.prefs, p.id] };
-                            history.replaceState(null, "", toSearch(q));
-                            setQuery(q);
-                          }}>
+                          onClick={() => refine({ prefs: on ? query.prefs.filter((x) => x !== p.id) : [...query.prefs, p.id] })}>
                           {p.label}
                         </button>
                       );
                     })}
                   </div>
                 </fieldset>
+
+                <RunwayChoice from={flight.from} to={flight.to} departures={decodeRunways(runways, flight.from.iata)}
+                  arrivals={decodeRunways(runways, flight.to.iata)} query={query} onChange={refine} />
 
                 {rec && <Itinerary rec={rec} units={units} currentS={t} photos={photos} onSeek={seek} />}
 

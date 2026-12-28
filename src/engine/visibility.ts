@@ -1,7 +1,7 @@
 import {
   EARTH_RADIUS_KM, clamp, destination, distanceKm, initialBearing, norm360, smoothstep, toDeg, toRad,
 } from "./geo";
-import type { TerrainGrid } from "./terrain";
+import type { NearTerrain, TerrainGrid } from "./terrain";
 import type { LandmarkPoint, LatLon, Side } from "./types";
 
 /**
@@ -97,25 +97,40 @@ export function lookAt(
 }
 
 /**
- * True when coarse terrain clearly blocks the line of sight. The grid stores cell
- * means, so narrow ridges are understated and a "blocked" result is conservative.
- * The last 15 km are skipped because the target sits on its own terrain.
+ * True when terrain clearly blocks the line of sight. Both grids store cell means, so narrow
+ * ridges are understated and a "blocked" result is conservative. Near an airport the finer
+ * patches are checked every 2 km; elsewhere the coarse grid is checked every 10 km. The end of
+ * the line is skipped because the target sits on its own terrain.
  */
 export function terrainBlocks(
   from: LatLon & { altM: number },
   target: LandmarkPoint,
   look: Look,
   terrain: TerrainGrid,
+  near: NearTerrain[] = [],
 ): boolean {
   const km = look.distanceKm;
   // From well above all nearby terrain a steep line of sight cannot be blocked.
-  if (km < 25 || look.depressionDeg > 12) return false;
+  if (look.depressionDeg > 12) return false;
   const slope = Math.tan(toRad(look.depressionDeg));
-  for (let d = 10; d < km - 15; d += 10) {
-    const rayM = from.altM - slope * d * 1000 + ((d * d) / (2 * R_EFF_KM)) * 1000;
-    if (rayM > 8000) continue;
+  const rayM = (d: number) => from.altM - slope * d * 1000 + ((d * d) / (2 * R_EFF_KM)) * 1000;
+  const patch = near.find((n) => n.elevation(from.lat, from.lon) !== null);
+  let start = 10;
+  if (patch) {
+    for (let d = 3; d < km - 6; d += 2) {
+      if (rayM(d) > 8000) continue;
+      const p = destination(from, look.bearingDeg, d);
+      const ground = patch.elevation(p.lat, p.lon);
+      if (ground === null) { start = Math.max(10, d); break; }
+      if (ground > rayM(d) + 30) return true; // 30 m covers rounding in the stored heights
+      start = d + 10;
+    }
+  }
+  if (km < 25) return false;
+  for (let d = start; d < km - 15; d += 10) {
+    if (rayM(d) > 8000) continue;
     const p = destination(from, look.bearingDeg, d);
-    if (terrain.elevation(p.lat, p.lon) > rayM) return true;
+    if (terrain.elevation(p.lat, p.lon) > rayM(d)) return true;
   }
   return false;
 }

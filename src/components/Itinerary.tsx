@@ -20,13 +20,17 @@ export function mergeSightings(rec: Recommendation, limit: number): Sighting[] {
 export const sideLabel = (s: Sighting) => (s.both ? "Both" : s.side === "left" ? "Left" : "Right");
 
 export function conditions(s: Sighting): string {
-  const { distanceKm, depressionDeg, sunElevationDeg } = s.window;
+  const { distanceKm, depressionDeg, light } = s.window;
   const notes: string[] = [];
   if (distanceKm > 130) notes.push("Far off, so it needs very clear air");
   else if (depressionDeg > 42) notes.push("Steeply below, so lean toward the window");
-  if (sunElevationDeg < -6) notes.push("Dark, look for lights");
-  else if (sunElevationDeg < 6) notes.push("Low light");
-  if (s.pathAgreement < 0.7 && !s.both) notes.push("Could be on the other side if the route shifts");
+  if (light === "dark") notes.push("Dark, look for lights");
+  else if (light === "moon") notes.push("Night, faintly lit by the moon");
+  else if (light === "low") notes.push("Low light");
+  else if (light === "back") notes.push("Against the sun, so expect a silhouette or glare");
+  else if (light === "front") notes.push("Sunlit on the side you see");
+  if (s.runwayDependent) notes.push("The side depends on the runway in use");
+  else if (s.pathAgreement < 0.7 && !s.both) notes.push("Could be on the other side if the route shifts");
   return notes.join(". ");
 }
 

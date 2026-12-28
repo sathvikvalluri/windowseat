@@ -43,3 +43,31 @@ export class TerrainGrid {
     return (this.water[i >> 3] & (128 >> (i & 7))) !== 0;
   }
 }
+
+/**
+ * Finer elevations (0.02 degree cell means, about 2 km) around one airport, where an aircraft
+ * is low enough for a nearby ridge to hide things. See pipeline/build_near_terrain.py.
+ */
+export class NearTerrain {
+  private readonly row0: number;
+  private readonly col0: number;
+  private readonly rows: number;
+  private readonly cols: number;
+
+  constructor(private readonly bytes: Uint8Array) {
+    const head = new DataView(bytes.buffer, bytes.byteOffset, 8);
+    this.row0 = head.getInt16(0, true);
+    this.col0 = head.getInt16(2, true);
+    this.rows = head.getUint8(4);
+    this.cols = head.getUint8(5);
+    if (bytes.length !== 8 + this.rows * this.cols) throw new RangeError("Unexpected near-terrain size");
+  }
+
+  /** Mean elevation of the cell in meters, or null outside the patch. */
+  elevation(lat: number, lon: number): number | null {
+    const r = Math.floor((90 - lat) * 50) - this.row0;
+    const c = (((Math.floor((lon + 180) * 50) - this.col0) % 18_000) + 18_000) % 18_000;
+    if (r < 0 || r >= this.rows || c >= this.cols) return null;
+    return (this.bytes[8 + r * this.cols + c] / 255) ** 2 * MAX_ELEV_M;
+  }
+}

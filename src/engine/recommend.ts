@@ -1,9 +1,10 @@
 import { EARTH_RADIUS_KM, norm180, norm360, smoothstep, toRad } from "./geo";
-import { sunPosition } from "./sun";
-import type { TerrainGrid } from "./terrain";
+import { hasFavorite, likelyDirections, withRunways } from "./runways";
+import { type SkyVector, elevationFrom, moon, sunPosition, sunVector } from "./sun";
+import type { NearTerrain, TerrainGrid } from "./terrain";
 import { offsetTrajectory } from "./trajectory";
 import type {
-  Category, Landmark, LandmarkPoint, Preference, Recommendation, Side, SideResult, Sighting, SunEvent,
+  Category, Landmark, LandmarkPoint, Preference, Recommendation, RunwayDirection, Side, SideResult, Sighting, SunEvent,
   SunSummary, Trajectory, TrajectorySample, Verdict, ViewingWindow,
 } from "./types";
 import { type Look, horizonDipDeg, lookAt, maxRangeKm, sideOf, terrainBlocks, windowFactor } from "./visibility";
@@ -14,12 +15,29 @@ export interface RecommendInput {
   departureMs: number;
   landmarks: Landmark[];
   terrain?: TerrainGrid;
+  /** Finer terrain around the two airports. */
+  nearTerrain?: NearTerrain[];
+  /** Directions the airports' runways allow. Leave an end out when its direction is already known. */
+  runways?: { departure?: RunwayDirection[]; arrival?: RunwayDirection[] };
   preferences?: Preference[];
 }
 
 /** Sideways displacements tested, in standard deviations, with Gaussian weights. */
 const PATHS = [-1.5, -0.75, 0, 0.75, 1.5].map((k) => ({ k, w: Math.exp((-k * k) / 2) }));
+const CENTER = PATHS.findIndex((p) => p.k === 0);
 const PATH_WEIGHT = PATHS.reduce((s, p) => s + p.w, 0);
+
+/**
+ * Which paths use the second most likely runway direction. With no clear favorite it gets half the weight
+ * and every combination of the two airports is covered. The middle path keeps the route as given.
+ */
+const SECOND_RUNWAY = {
+  even: { departure: [1, 4], arrival: [3, 4] },
+  favorite: { departure: [4], arrival: [0] },
+} as const;
+
+/** A sighting this close to take-off or landing, in seconds, can hinge on the runway. */
+const TERMINAL_S = 600;
 
 const TUNING = {
   /** Quality-minutes after which a landmark has given about 63% of its value. */
@@ -56,6 +74,19 @@ export function lightFactor(category: Category, sunElevationDeg: number, photogr
   return day * golden;
 }
 
+/**
+ * How well unlit country shows under the moon. Brightness falls much faster than the lit
+ * fraction: a half moon gives about a tenth of the light of a full one.
+ */
+export const moonFactor = (litFraction: number, moonElevationDeg: number) =>
+  0.22 * litFraction ** 3 * smoothstep(5, 35, moonElevationDeg);
+
+interface SkyState extends SunState {
+  sun: SkyVector;
+  moon: SkyVector;
+  moonLit: number;
+}
+
 interface SunState {
   elevationDeg: number;
   azimuthDeg: number;
@@ -63,11 +94,16 @@ interface SunState {
   dipDeg: number;
 }
 
-function sunAlong(samples: TrajectorySample[], departureMs: number): SunState[] {
+function skyAlong(samples: TrajectorySample[], departureMs: number): SkyState[] {
   return samples.map((s) => {
-    const sun = sunPosition(departureMs + s.t * 1000, s.lat, s.lon);
+    const at = departureMs + s.t * 1000;
+    const sun = sunPosition(at, s.lat, s.lon);
+    const m = moon(at);
     return {
       ...sun,
+      sun: sunVector(at),
+      moon: m.vector,
+      moonLit: m.litFraction,
       relativeDeg: norm360(sun.azimuthDeg - s.headingDeg),
       dipDeg: horizonDipDeg(s.altM),
     };
@@ -132,33 +168,55 @@ interface Moment {
   q: number;
   look: Look;
   point: LandmarkPoint;
+  /** Height of the sun at the landmark, counting the lower horizon seen from a summit. */
+  sunDeg: number;
+}
+
+interface Path {
+  samples: TrajectorySample[];
+  skies: SkyState[];
+}
+
+interface Scene {
+  terrain?: TerrainGrid;
+  near: NearTerrain[];
+  photography: boolean;
 }
 
 /** For each side, the best view of a landmark at every sampled moment of one path. */
 function viewsOf(
   cand: Candidate,
-  samples: TrajectorySample[],
-  suns: SunState[],
+  { samples, skies }: Path,
+  /** Samples by which this path runs longer or shorter than the one the candidates came from. */
+  drift: number,
   step: number,
-  photography: boolean,
-  terrain?: TerrainGrid,
+  { terrain, near, photography }: Scene,
 ): Record<Side, Moment[]> {
   const best: Record<Side, Map<number, Moment>> = { left: new Map(), right: new Map() };
+  const { category } = cand.landmark;
   for (const { point, from, to } of cand.points) {
-    for (let i = Math.ceil(from / step) * step; i <= to; i += step) {
-      const light = lightFactor(cand.landmark.category, suns[i].elevationDeg, photography);
+    const u = unit(point, 0);
+    const summitDip = horizonDipDeg(point.reliefM);
+    const end = Math.min(samples.length - 1, to + drift);
+    for (let i = Math.ceil(Math.max(0, from - drift) / step) * step; i <= end; i += step) {
+      const sky = skies[i];
+      const sunDeg = elevationFrom(sky.sun, u.x, u.y, u.z) + summitDip;
+      let light = lightFactor(category, sunDeg, photography);
+      if (sunDeg < -6 && category !== "city") {
+        light = Math.max(light, moonFactor(sky.moonLit, elevationFrom(sky.moon, u.x, u.y, u.z)));
+      }
       if (light < 0.05) continue;
       const look = lookAt(samples[i], point, cand.landmark.extentKm);
       if (!look) continue;
       let q = look.quality * light;
       if (photography) q *= Math.exp(-look.distanceKm / 120);
-      const towardSun = Math.abs(norm180(look.relativeBearingDeg - suns[i].relativeDeg));
-      if (suns[i].elevationDeg > 0 && suns[i].elevationDeg < 35 && towardSun < 35) q *= 0.6;
+      const towardSun = Math.abs(norm180(look.relativeBearingDeg - sky.relativeDeg));
+      if (sky.elevationDeg > 0 && sky.elevationDeg < 35 && towardSun < 35) q *= 0.6;
       if (q < 0.01) continue;
       const seen = best[look.side].get(i);
       if (seen && seen.q >= q) continue;
-      if (terrain && terrainBlocks(samples[i], point, look, terrain)) continue;
-      best[look.side].set(i, { i, q, look, point });
+      if (terrain && terrainBlocks(samples[i], point, look, terrain, near)) continue;
+      best[look.side].set(i, { i, q, look, point, sunDeg });
     }
   }
   const sorted = (m: Map<number, Moment>) => [...m.values()].sort((a, b) => a.i - b.i);
@@ -229,7 +287,18 @@ function lowSunMinutes(samples: TrajectorySample[], suns: SunState[]): Record<Si
   return out;
 }
 
-function windowAround(moments: Moment[], samples: TrajectorySample[], suns: SunState[]): ViewingWindow {
+function lighting(category: Category, m: Moment, sky: SkyState): ViewingWindow["light"] {
+  if (m.sunDeg < -6) {
+    if (category === "city" || category === "architecture") return "dark";
+    return "moon";
+  }
+  if (m.sunDeg < 6) return "low";
+  const towardSun = Math.abs(norm180(m.look.relativeBearingDeg - sky.relativeDeg));
+  if (m.sunDeg > 50) return "side";
+  return towardSun < 50 ? "back" : towardSun > 120 ? "front" : "side";
+}
+
+function windowAround(moments: Moment[], { samples, skies }: Path, category: Category): ViewingWindow {
   let peak = 0;
   moments.forEach((m, n) => { if (m.q > moments[peak].q) peak = n; });
   const floor = moments[peak].q * 0.3;
@@ -246,7 +315,8 @@ function windowAround(moments: Moment[], samples: TrajectorySample[], suns: SunS
     relativeBearingDeg: look.relativeBearingDeg,
     depressionDeg: look.depressionDeg,
     bearingDeg: look.bearingDeg,
-    sunElevationDeg: suns[i].elevationDeg,
+    sunElevationDeg: moments[peak].sunDeg,
+    light: lighting(category, moments[peak], skies[i]),
     point,
   };
 }
@@ -255,12 +325,24 @@ export function recommend(input: RecommendInput): Recommendation {
   const { trajectory: tr, departureMs, landmarks, terrain } = input;
   const prefs = new Set(input.preferences ?? []);
   const photography = prefs.has("photography");
-  const suns = sunAlong(tr.samples, departureMs);
+  const suns = skyAlong(tr.samples, departureMs);
   const candidates = findCandidates(tr, landmarks);
 
   const perPath = PATHS.map(() => ({ left: [] as number[], right: [] as number[] }));
   const sightings: Record<Side, Sighting[]> = { left: [], right: [] };
-  const paths = PATHS.map(({ k }) => offsetTrajectory(tr, k));
+  const scene: Scene = { terrain, near: input.nearTerrain ?? [], photography };
+  const departures = likelyDirections(input.runways?.departure ?? [], "departure");
+  const arrivals = likelyDirections(input.runways?.arrival ?? [], "arrival");
+  const paths = PATHS.map(({ k }, n): Path => {
+    if (n === CENTER) return { samples: tr.samples, skies: suns };
+    const pick = (list: RunwayDirection[], kind: "departure" | "arrival") => {
+      const [a, b] = list;
+      const second: readonly number[] = SECOND_RUNWAY[hasFavorite(list, kind) ? "favorite" : "even"][kind];
+      return (b && second.includes(n) ? b : a)?.headingDeg ?? null;
+    };
+    const samples = offsetTrajectory(withRunways(tr, pick(departures, "departure"), pick(arrivals, "arrival")), k);
+    return { samples, skies: skyAlong(samples, departureMs) };
+  });
 
   for (const cand of candidates) {
     const weight = cand.landmark.importance * categoryWeight(cand.landmark.category, prefs);
@@ -270,7 +352,7 @@ export function recommend(input: RecommendInput): Recommendation {
 
     PATHS.forEach(({ k, w }, n) => {
       const step = k === 0 ? 1 : 2;
-      const views = viewsOf(cand, paths[n], suns, step, photography, terrain);
+      const views = viewsOf(cand, paths[n], Math.abs(paths[n].samples.length - tr.samples.length), step, scene);
       if (k === 0) center = views;
       const v = { left: 0, right: 0 };
       for (const side of ["left", "right"] as const) {
@@ -288,12 +370,15 @@ export function recommend(input: RecommendInput): Recommendation {
       const moments = center![side];
       if (value[side] < TUNING.minSightingValue || moments.length === 0) continue;
       const other = value[side === "left" ? "right" : "left"];
+      const window = windowAround(moments, paths[CENTER], cand.landmark.category);
       sightings[side].push({
         landmark: cand.landmark,
         side,
-        window: windowAround(moments, tr.samples, suns),
+        window,
         value: value[side],
         pathAgreement: agree[side],
+        runwayDependent: agree[side] < 0.75 && (
+          (departures.length > 1 && window.bestS < TERMINAL_S) || (arrivals.length > 1 && window.bestS > tr.durationS - TERMINAL_S)),
         both: other >= 0.4 * value[side] && other >= TUNING.minSightingValue,
       });
     }
