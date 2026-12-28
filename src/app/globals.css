@@ -54,6 +54,8 @@ body {
   line-height: 1.5;
 }
 button, select { cursor: pointer; }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 30; padding: 8px 12px; background: var(--ink); color: var(--panel); border-radius: 6px; }
+.skip:focus { top: 8px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .display { font-stretch: 118%; font-weight: 640; letter-spacing: -0.015em; line-height: 1.02; text-wrap: balance; }

@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import { type SaveInput, type SavedFlight, offlineSupported, refreshSaved, removeFlight, saveFlight, savedFlights } from "@/lib/offline";
+import { report } from "@/lib/telemetry";
 
 /** Registers the service worker, in production only so development never serves old files. */
 export function useOfflineSupport() {
@@ -20,6 +21,7 @@ export function SaveButton({ search, ready, input }: { search: string; ready: bo
     try {
       await saveFlight(input());
       setStatus("saved");
+      report("offline-save");
     } catch {
       setStatus("failed");
     }

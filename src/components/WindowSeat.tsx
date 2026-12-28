@@ -12,6 +12,7 @@ import { type RunwayFile, decodeRunways } from "@/lib/decode";
 import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
+import { report, watchErrors } from "@/lib/telemetry";
 import { type RecordedRoute, planTrajectory } from "@/lib/tracks";
 import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
 import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
@@ -64,6 +65,7 @@ export function WindowSeat() {
   const [playing, setPlaying] = useState(false);
 
   useOfflineSupport();
+  useEffect(() => { report("open"); return watchErrors(); }, []);
 
   const systemDark = useMedia("(prefers-color-scheme: dark)");
   const [storedTheme, setStoredTheme] = useStored("theme");
@@ -147,6 +149,9 @@ export function WindowSeat() {
   const sameFlight = (a: string, b: string) => a.replace(/&(dep|arr|prefs)=.*/, "") === b.replace(/&(dep|arr|prefs)=.*/, "");
   const rec = answer && sameFlight(answer.key, key) ? answer.rec : null;
 
+  const verdict = rec && `${rec.verdict}, ${flight?.recorded ? "recorded" : "estimated"} route`;
+  useEffect(() => { if (verdict) report("answer", verdict); }, [verdict, pair]);
+
   const duration = flight?.trajectory.durationS ?? 0;
   useEffect(() => {
     if (!playing || !duration) return;
@@ -167,6 +172,13 @@ export function WindowSeat() {
   }, [playing, duration]);
 
   const state = useMemo(() => (flight ? sampleAt(flight.trajectory, t) : null), [flight, t]);
+  // Searching removes the form, which would drop keyboard focus to the top of the page.
+  const focusAnswer = useRef(false);
+  useEffect(() => {
+    if (!rec || !focusAnswer.current) return;
+    focusAnswer.current = false;
+    document.getElementById("verdict")?.focus({ preventScroll: true });
+  }, [rec]);
   const go = useCallback((q: FlightQuery) => {
     history.pushState(null, "", toSearch(q));
     setQuery(q);
@@ -174,6 +186,7 @@ export function WindowSeat() {
     setT(0);
     setPlaying(false);
     setFailure(null);
+    focusAnswer.current = true;
   }, []);
   /** Change something about the same flight without adding to the browser history. */
   const refine = (change: Partial<FlightQuery>) => {
@@ -222,6 +235,7 @@ export function WindowSeat() {
 
   return (
     <>
+      {flight && <a className="skip" href="#timeline">Skip to the flight timeline</a>}
       <div className="shell" data-state={flight ? "flight" : "search"}>
         <main className="panel">
           <header className="flex items-center justify-between px-6 pt-5">
@@ -433,7 +447,7 @@ function VerdictLine({ rec }: { rec: Recommendation }) {
   if (!rec.side) {
     return (
       <>
-        <h1 className="display text-[38px]">Either side works</h1>
+        <h1 id="verdict" tabIndex={-1} className="display text-[38px] outline-none">Either side works</h1>
         <p className="mt-2 text-muted">{rec.sparse ? "There is little to see from this flight." : "Neither side has a meaningful advantage."}</p>
       </>
     );
@@ -441,7 +455,7 @@ function VerdictLine({ rec }: { rec: Recommendation }) {
   const left = rec.side === "left";
   return (
     <>
-      <h1 className="display text-[38px]">Sit on the <span className={left ? "text-port" : "text-stbd"}>{rec.side}</span></h1>
+      <h1 id="verdict" tabIndex={-1} className="display text-[38px] outline-none">Sit on the <span className={left ? "text-port" : "text-stbd"}>{rec.side}</span></h1>
       <p className="mt-2 text-muted">
         {rec.verdict === "clear" ? "A clear advantage." : "A slight advantage."}{" "}
         {left ? "That is seat A." : "That is usually seat F on single-aisle jets, or J, K or L on wider ones."}

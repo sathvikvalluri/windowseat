@@ -94,7 +94,7 @@ export function FlightStrip(props: Props) {
   ];
 
   return (
-    <section aria-label="Flight timeline" className="border-t border-line bg-panel px-4 pb-3 pt-3">
+    <section id="timeline" tabIndex={-1} aria-label="Flight timeline" className="border-t border-line bg-panel px-4 pb-3 pt-3">
       <div className="mb-2 flex items-center gap-4 overflow-x-auto">
         <button className="map-button w-[72px] shrink-0" onClick={onPlay}>{playing ? "Pause" : "Play"}</button>
         <dl className="flex gap-5 whitespace-nowrap">
