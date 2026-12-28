@@ -11,6 +11,8 @@ test("a saved flight opens without a connection, and can be removed", async ({ p
   await page.getByRole("button", { name: "Save for offline" }).click();
   await expect(page.getByText("it will work in the air")).toBeVisible({ timeout: 60_000 });
 
+  // Clear the ordinary browser cache, so only what the app stored can answer.
+  await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
   await context.setOffline(true);
   await page.goto("/");
   await page.getByRole("button", { name: /^SEA to PDX.*sit on the left/ }).click();

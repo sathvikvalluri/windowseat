@@ -2,7 +2,8 @@ import { dataUrl } from "./assets";
 
 /**
  * Terrain tiles for the map. They come from a public host with no uptime promise, so the app
- * also carries its own coarse copy (zoom 0 to 4) and enlarges it when the host cannot be reached.
+ * also carries its own coarse copy (zoom 0 to 4). When the host cannot be reached, the best tile on the
+ * device is enlarged instead.
  */
 export const TILE_HOST = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
 const SIZE = 256;
@@ -73,13 +74,27 @@ async function pixels(source: ArrayBuffer): Promise<ImageData> {
   return g.getImageData(0, 0, SIZE, SIZE);
 }
 
-async function fromApp(z: number, x: number, y: number, signal: AbortSignal): Promise<ImageBitmap | ArrayBuffer> {
+/** The sharpest tile that covers this one and is on the device: saved with a flight, or part of the app. */
+async function coarser(z: number, x: number, y: number, signal: AbortSignal): Promise<{ png: ArrayBuffer; steps: number }> {
+  if (typeof caches !== "undefined") {
+    for (let steps = 0; z - steps > LOCAL_MAX_ZOOM; steps++) {
+      const saved = await caches.match(`${TILE_HOST}/${z - steps}/${x >> steps}/${y >> steps}.png`);
+      if (saved) return { png: await saved.arrayBuffer(), steps };
+    }
+  }
   const steps = Math.max(0, z - LOCAL_MAX_ZOOM);
-  const res = await fetch(dataUrl(`terrain-tiles/${z - steps}/${x >> steps}/${y >> steps}.png`), { signal });
-  if (!res.ok) throw new Error(`No terrain tile (${res.status})`);
-  if (!steps) return res.arrayBuffer();
+  const path = `${z - steps}/${x >> steps}/${y >> steps}.png`;
+  const res = await fetch(dataUrl(`terrain-tiles/${path}`), { signal }).catch(() => undefined);
+  const found = res?.ok ? res : typeof caches !== "undefined" ? await caches.match(`${TILE_HOST}/${path}`) : undefined;
+  if (!found) throw new Error("No terrain tile");
+  return { png: await found.arrayBuffer(), steps };
+}
+
+async function fallback(z: number, x: number, y: number, signal: AbortSignal): Promise<ImageBitmap | ArrayBuffer> {
+  const { png, steps } = await coarser(z, x, y, signal);
+  if (!steps) return png;
   const part = 2 ** steps;
-  const data = enlarge((await pixels(await res.arrayBuffer())).data, steps, x % part, y % part);
+  const data = enlarge((await pixels(png)).data, steps, x % part, y % part);
   return createImageBitmap(new ImageData(data, SIZE, SIZE), EXACT);
 }
 
@@ -102,5 +117,5 @@ export async function loadTerrainTile(url: string, abort: AbortController): Prom
       if (++failures >= FAILURES_BEFORE_PAUSE) { failures = 0; pausedUntil = Date.now() + PAUSE_MS; }
     }
   }
-  return { data: await fromApp(z, x, y, abort.signal) };
+  return { data: await fallback(z, x, y, abort.signal) };
 }
