@@ -1,3 +1,4 @@
+import { TILE_HOST } from "./tiles";
 import { type TerrainGrid, clamp, norm180, toRad } from "@/engine";
 
 const Z = 8;
@@ -69,7 +70,7 @@ export class DetailTerrain {
       this.tiles.delete(old);
     }
     try {
-      const res = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${tx}/${ty}.png`);
+      const res = await fetch(`${TILE_HOST}/${Z}/${tx}/${ty}.png`);
       if (!res.ok) throw new Error(String(res.status));
       const bmp = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
       const canvas = new OffscreenCanvas(SIZE, SIZE);

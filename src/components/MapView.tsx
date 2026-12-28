@@ -6,8 +6,11 @@ import {
   type Airport, type Sighting, type Trajectory, type TrajectorySample, destination, norm180,
 } from "@/engine";
 import { type Theme, mapStyle, planeImage } from "@/lib/map-style";
+import { PolarInset, nearPole } from "./PolarInset";
+import { loadTerrainTile } from "@/lib/tiles";
 
 maplibregl.setWorkerUrl("/vendor/maplibre-gl-worker.mjs");
+maplibregl.addProtocol("terrain", (request, abort) => loadTerrainTile(request.url, abort));
 
 export interface MapSighting extends Sighting {
   near: boolean;
@@ -169,6 +172,9 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
   }
   return (
     <div className="relative h-full min-h-0">
+      {trajectory && state && nearPole(state) && (
+        <PolarInset theme={theme} trajectory={trajectory} state={state} sightings={sightings} />
+      )}
       <div ref={box} className="h-full w-full" role="region"
         aria-label={from && to ? `Map of the estimated route from ${from.city} to ${to.city}` : "World map"} />
       {trajectory && (

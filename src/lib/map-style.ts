@@ -4,7 +4,7 @@ export type Theme = "light" | "dark";
 
 /**
  * The map is built from open data with no tile vendor or API key: elevation tiles
- * from the AWS Open Data registry, plus Natural Earth outlines bundled with the app.
+ * from the AWS Open Data registry (see tiles.ts), plus Natural Earth outlines bundled with the app.
  */
 const PALETTE = {
   light: {
@@ -35,7 +35,7 @@ export function mapStyle(theme: Theme): StyleSpecification {
   const c = PALETTE[theme];
   const dem = {
     type: "raster-dem" as const,
-    tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+    tiles: ["terrain://{z}/{x}/{y}"],
     encoding: "terrarium" as const,
     tileSize: 256,
     maxzoom: 12,
