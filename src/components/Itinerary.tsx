@@ -20,6 +20,9 @@ export function mergeSightings(rec: Recommendation, limit: number): Sighting[] {
 
 export const sideLabel = (s: Sighting) => (s.both ? "Both" : s.side === "left" ? "Left" : "Right");
 
+/** Where the direction of the light changes what you see. */
+const RELIEF = new Set(["mountain", "volcano", "range"]);
+
 export function conditions(s: Sighting): string {
   const { distanceKm, depressionDeg, light } = s.window;
   const notes: string[] = [];
@@ -29,7 +32,7 @@ export function conditions(s: Sighting): string {
   else if (light === "moon") notes.push("Night, faintly lit by the moon");
   else if (light === "low") notes.push("Low light");
   else if (light === "back") notes.push("Against the sun, so expect a silhouette or glare");
-  else if (light === "front") notes.push("Sunlit on the side you see");
+  else if (light === "front" && RELIEF.has(s.landmark.category)) notes.push("Sunlit on the side you see");
   if (s.runwayDependent) notes.push("The side depends on the runway in use");
   else if (s.pathAgreement < 0.7 && !s.both) notes.push("Could be on the other side if the route shifts");
   return notes.join(". ");
@@ -63,7 +66,7 @@ export function Itinerary({ rec, units, currentS, photos, onSeek }: Props) {
                 aria-current={live ? "true" : undefined}
                 onClick={() => onSeek(s.window.bestS)}
               >
-                <span className="font-mono text-[12.5px] leading-[23px] text-muted">{elapsed(s.window.bestS)}</span>
+                <span className="font-mono text-[12.5px] leading-[23px] text-muted">{elapsed(s.window.bestS).replace(/(h \d+) min/, "$1")}</span>
                 <span className="font-semibold">{s.landmark.name}</span>
                 <span className={`font-semibold ${s.both ? "" : s.side === "left" ? "text-port" : "text-stbd"}`}>{sideLabel(s)}</span>
                 <span className="col-span-2 col-start-2 text-[14px] text-muted">

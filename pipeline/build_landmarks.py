@@ -284,7 +284,7 @@ def main():
             if len(i) == 0:
                 continue
             p = states[int(i[0])]["properties"]
-            region = p["name"] if p["admin"] in big else p["admin"]
+            region = (p["name_en"] or p["name"]) if p["admin"] in big else p["admin"]
             j = sea_tree.query(Point(lon, lat).buffer(0.15), predicate="intersects")
             # Prefer the most local water body: a bay over the ocean that contains it.
             sea = max((seas[int(k)]["properties"] for k in j), key=lambda s: s["scalerank"], default=None)
