@@ -1,5 +1,5 @@
 """Vector overlays for the map, from Natural Earth, rounded to 0.01 degrees."""
-from common import natural_earth, write_json
+from common import natural_earth, tidy, write_json
 
 
 def rounded(c):
@@ -27,5 +27,5 @@ write_json("map/borders.json", {"type": "FeatureCollection", "features":
     layer("ne_50m_admin_0_boundary_lines_land", lambda p: {"k": 0})["features"]
     + layer("ne_50m_admin_1_states_provinces_lines", lambda p: {"k": 1})["features"]})
 write_json("map/places.json", layer(
-    "ne_10m_populated_places_simple", lambda p: {"n": p["name"], "r": p["scalerank"]},
+    "ne_10m_populated_places_simple", lambda p: {"n": tidy(p["name"]), "r": p["scalerank"]},
     lambda p: p["scalerank"] <= 4))

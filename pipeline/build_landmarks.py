@@ -15,7 +15,7 @@ from collections import defaultdict
 from shapely import STRtree, prepare
 from shapely.geometry import Point, shape
 
-from common import CACHE, ROOT, Terrain, haversine_km, natural_earth, write_json
+from common import CACHE, ROOT, Terrain, haversine_km, natural_earth, tidy, write_json
 from curated_landmarks import CURATED
 from validate_landmarks import highest_near
 
@@ -63,6 +63,10 @@ def english(props):
                         ("Is.", "Islands"), ("Ra.", "Range"), ("Arch.", "Archipelago")):
         name = name.replace(short, full)
     return name
+
+
+# Natural Earth labels the Quebec stretch of the Ottawa River in French.
+RIVERS = {"R. des Outaouais": "Ottawa"}
 
 
 def lake_name(name):
@@ -156,7 +160,7 @@ def main():
         taken[norm(name)].append((lat, lon))
         if qid:
             qids[len(features)] = qid
-        features.append([name, cat, imp, round(extent, 1), desc, pack(pts, elev)])
+        features.append([tidy(name), cat, imp, round(extent, 1), desc.replace(" S.A.R.", ""), pack(pts, elev)])
 
     for name, cat, lat, lon, elev, extent, imp, desc in CURATED:
         add(name, cat, imp, extent, desc, [(lat, lon)], elev, 0, curated_qids.get(name))
@@ -237,7 +241,7 @@ def main():
     for f in natural_earth("ne_10m_rivers_lake_centerlines"):
         p = f["properties"]
         if p["name"] and p["featurecla"] == "River" and p["scalerank"] <= 6:
-            rivers[english(p)].append((p["scalerank"], shape(f["geometry"])))
+            rivers[RIVERS.get(english(p), english(p))].append((p["scalerank"], shape(f["geometry"])))
     for name, parts in rivers.items():
         pts = [q for _, g in parts for q in line_points(g)]
         label = name if re.search(r"river|creek|canal|\\brio\\b|\\brío\\b|brook|channel", name, re.I) else f"{name} River"

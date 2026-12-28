@@ -30,7 +30,7 @@ def main():
             zone_ids[tz] = len(zones)
             zones.append(tz)
         out.append([
-            iata, r["icao_code"] or r["ident"], r["name"], r["municipality"],
+            iata, r["icao_code"] or r["ident"], " ".join(r["name"].split()), r["municipality"],
             countries.get(r["iso_country"], r["iso_country"]),
             round(lat, 4), round(lon, 4), round(float(r["elevation_ft"] or 0) * 0.3048),
             zone_ids[tz], SIZE[r["type"]],

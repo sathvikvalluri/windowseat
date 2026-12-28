@@ -4,6 +4,7 @@ from __future__ import annotations
 import gzip
 import json
 import math
+import re
 import urllib.request
 from pathlib import Path
 
@@ -78,3 +79,17 @@ class Terrain:
         cols = [(c + d) % GRID_W for d in range(-radius_cells, radius_cells + 1)]
         window = self.elev[np.ix_(list(rows), cols)]
         return float(self.elev[r, c] - window.min())
+
+
+UNIT_PHRASES = {"NP & PRES": "National Park and Preserve", "NM & PRES": "National Monument and Preserve",
+                "N PRES": "National Preserve", "NRRA": "National River and Recreation Area"}
+WORDS = {"Ft.": "Fort", "N.": "North", "S.": "South", "E.": "East", "W.": "West"}
+
+
+def tidy(name):
+    """Spell out what is left of map abbreviations. Applied to names just before they are written."""
+    name = re.sub(r"\s+", " ", name).replace(" S.A.R.", "")
+    for short, full in UNIT_PHRASES.items():
+        name = re.sub(rf" {short}$", f" {full}", name)
+    first, _, rest = name.partition(" ")
+    return f"{WORDS[first]} {rest}" if first in WORDS else name
