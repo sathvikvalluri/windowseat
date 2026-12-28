@@ -24,6 +24,11 @@ ALIASES = {
     "Torres del Paine": "Torres del Paine National Park", "Geirangerfjord": "Geirangerfjord", "Lofoten Islands": "Lofoten",
     "Iguazu Falls": "Iguazu Falls", "Meteor Crater": "Meteor Crater", "Mississippi River Delta": "Mississippi River Delta",
     "Zion Canyon": "Zion National Park", "Hạ Long Bay": "Hạ Long Bay", "Mayon": "Mayon", "Dolomites": "Dolomites",
+    "Lima and the Costa Verde": "Lima", "La Paz and El Alto": "La Paz", "Lençóis Maranhenses": "Lençóis Maranhenses National Park",
+    "Luxor and the Valley of the Kings": "Luxor", "Drakensberg Amphitheatre": "Drakensberg", "Musandam fjords": "Musandam Peninsula",
+    "Beijing and the Forbidden City": "Forbidden City", "Komodo Islands": "Komodo National Park", "Raja Ampat Islands": "Raja Ampat Islands",
+    "Lake Issyk-Kul": "Issyk-Kul", "Tahiti and Moorea": "Tahiti", "Twelve Apostles": "The Twelve Apostles", "Fiordland": "Fiordland National Park",
+    "Whitsunday Islands": "Whitsunday Islands", "Guilin karst": "Guilin", "Darvaza gas crater": "Darvaza gas crater",
 }
 
 

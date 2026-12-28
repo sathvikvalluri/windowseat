@@ -17,6 +17,7 @@ from shapely.geometry import Point, shape
 
 from common import CACHE, ROOT, Terrain, haversine_km, natural_earth, write_json
 from curated_landmarks import CURATED
+from validate_landmarks import highest_near
 
 terrain = Terrain()
 
@@ -29,6 +30,16 @@ def norm(s):
 
 def importance(rank, top=0.85, step=0.085, floor=0.12):
     return round(max(floor, top - step * max(0, rank)), 2)
+
+
+def fame(links):
+    """Importance from the number of Wikipedia languages: 25 gives 0.34, 100 gives 0.55."""
+    return round(min(0.7, max(0.12, 0.1 + 0.35 * math.log10(max(links, 1) / 5))), 2)
+
+
+def border(countries):
+    known = [country({"People's Republic of China": "China"}.get(c, c)) for c in countries]
+    return f" on the border of {known[0]} and {known[1]}" if len(known) == 2 else f" in {known[0]}" if len(known) == 1 else ""
 
 
 def thin(points, spacing_km, limit):
@@ -120,13 +131,24 @@ def line_points(geom, step_deg=0.25):
 
 def main():
     features, taken, qids = [], defaultdict(list), {}
+    wikidata = json.loads((ROOT / "pipeline" / "wikidata_places.json").read_text())
+    known = wikidata["names"]
+
+    def item(props):
+        """Wikidata id, a corrected name and importance for a Natural Earth feature. The name is None if it is gone."""
+        q = props.get("wikidataid") or props.get("WIKIDATAID")
+        if q not in known:
+            return None, english(props), lambda imp: imp
+        label, links, gone = known[q]
+        return q, None if gone else label[0].upper() + label[1:], lambda imp: round((imp + fame(links)) / 2, 2)
+
     curated_qids = json.loads((ROOT / "pipeline" / "curated_wikidata.json").read_text())
 
     def duplicate(name, lat, lon, km):
         return any(haversine_km(lat, lon, a, b) < km for a, b in taken[norm(name)])
 
     def add(name, cat, imp, extent, desc, pts, elev=None, dedupe_km=150, qid=None):
-        if not name or not pts:
+        if not name or not pts or qid and qid in qids.values():
             return
         lat, lon = pts[len(pts) // 2]
         if duplicate(name, lat, lon, dedupe_km):
@@ -140,6 +162,28 @@ def main():
         add(name, cat, imp, extent, desc, [(lat, lon)], elev, 0, curated_qids.get(name))
     curated_cities = [(f[5][0] / 100, f[5][1] / 100) for f in features if f[1] == "city"]
 
+    peaks = [(f[5][0] / 100, f[5][1] / 100) for f in features if f[1] in ("mountain", "volcano")]
+    refused = 0
+    for p in wikidata["places"]:
+        lat, lon, elev = p["lat"], p["lon"], p["elev"]
+        name = p["name"][0].upper() + p["name"][1:]
+        if p["cat"] in ("mountain", "volcano"):
+            if any(haversine_km(lat, lon, *q) < 8 for q in peaks):
+                continue
+            # A wrong coordinate or height shows up against independent elevation tiles.
+            top = highest_near(lat, lon) if abs(lat) < 84 else elev
+            elev = round(top) if elev is None else elev
+            if abs(top - elev) > max(150, 0.07 * elev) or elev < 300:
+                refused += 1
+                continue
+            peaks.append((lat, lon))
+            text = f"A {elev:,} m {'volcano' if p['cat'] == 'volcano' else 'summit'}{border(p['countries'])}."
+        else:
+            elev = None
+            text = f"{p['kind'].capitalize()}{border(p['countries'])}."
+        add(name, p["cat"], fame(p["links"]), p["extent"], text, [(lat, lon)], elev, 60, p["id"])
+    print("Wikidata peaks refused by the height check:", refused)
+
     for f in natural_earth("ne_10m_geography_regions_elevation_points"):
         p = f["properties"]
         if p["featurecla"] != "mountain" or not p["elevation"]:
@@ -148,8 +192,11 @@ def main():
         e = p["elevation"]
         rank = p["scalerank"] + (0 if e > 3500 else 1 if e > 2000 else 2)
         where = p["subregion"] or p["region"]
-        add(english(p), "mountain", importance(rank), 8, f"A {e:,} m summit in {where}." if where else f"A {e:,} m summit.",
-            [(lat, lon)], e, 60, p.get("wikidataid"))
+        qid, name, weigh = item(p)
+        if any(haversine_km(lat, lon, *q) < 8 for q in peaks):
+            continue
+        add(name, "mountain", weigh(importance(rank)), 8, f"A {e:,} m summit in {where}." if where else f"A {e:,} m summit.",
+            [(lat, lon)], e, 60, qid)
 
     kinds = {
         "Range/mtn": ("range", "Mountain range", 45, 60), "Desert": ("desert", "Desert", 60, 50),
@@ -167,11 +214,11 @@ def main():
         # Labels such as "British Isles" cover too much ground to point at from a window.
         if geom.is_empty or ext > (800 if cat == "island" else 6000):
             continue
-        name = english(p)
+        qid, name, weigh = item(p)
         where = p["SUBREGION"] or p["REGION"]
-        imp = importance(p["SCALERANK"], 0.85 if cat == "range" else 0.7)
+        imp = weigh(importance(p["SCALERANK"], 0.85 if cat == "range" else 0.7))
         add(name, cat, imp, min(ext, 60), f"{label} in {where}." if where else f"{label}.",
-            polygon_points(geom, spacing, limit), qid=p.get("WIKIDATAID"))
+            polygon_points(geom, spacing, limit), qid=qid)
 
     for f in natural_earth("ne_10m_lakes"):
         p = f["properties"]
@@ -182,8 +229,9 @@ def main():
             continue
         ext = extent_km(geom)
         kind = {"Reservoir": "Reservoir", "Alkaline Lake": "Salt lake"}.get(p["featurecla"], "Lake")
-        add(lake_name(english(p)), "lake", importance(p["scalerank"], 0.8), min(ext, 80),
-            f"{kind} about {ext:,.0f} km across at its longest.", polygon_points(geom, 25, 40), qid=p.get("wikidataid"))
+        qid, name, weigh = item(p)
+        add(name if qid else lake_name(name), "lake", weigh(importance(p["scalerank"], 0.8)), min(ext, 80),
+            f"{kind} about {ext:,.0f} km across at its longest.", polygon_points(geom, 25, 40), qid=qid)
 
     rivers = defaultdict(list)
     for f in natural_earth("ne_10m_rivers_lake_centerlines"):

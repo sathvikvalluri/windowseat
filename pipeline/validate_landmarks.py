@@ -33,14 +33,19 @@ def highest_near(lat, lon, radius_km=4.0):
     return best
 
 
-bad = 0
-for name, cat, lat, lon, elev, *_ in CURATED:
-    if cat not in ("mountain", "volcano"):
-        continue
-    top = highest_near(lat, lon)
-    limit = max(120, 0.05 * elev)
-    if abs(top - elev) > limit:
-        bad += 1
-        print(f"CHECK {name}: stated {elev} m, highest ground within 4 km is {top:.0f} m")
-print("peaks outside tolerance:", bad)
-sys.exit(1 if bad else 0)
+def main():
+    bad = 0
+    for name, cat, lat, lon, elev, *_ in CURATED:
+        if cat not in ("mountain", "volcano"):
+            continue
+        top = highest_near(lat, lon)
+        limit = max(120, 0.05 * elev)
+        if abs(top - elev) > limit:
+            bad += 1
+            print(f"CHECK {name}: stated {elev} m, highest ground within 4 km is {top:.0f} m")
+    print("peaks outside tolerance:", bad)
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

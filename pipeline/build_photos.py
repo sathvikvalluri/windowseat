@@ -25,6 +25,8 @@ UNSUITABLE = {
     "Q1029702",  # shows most of Mexico
     "Q272463", "Q1640519", "Q1431500", "Q1638191", "Q126307",  # false color
     "Q7680307", "Q1052532",  # an ice core, a piece of amber
+    "Q208198", "Q326896", "Q999162",  # a relief model, false color
+    "Q184364", "Q812", "Q120314", "Q5582862", "Q330095",  # signs, buildings and close-ups
     "Q163855", "Q1247231",  # a painting, a 1910 postcard
 }
 
