@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { NearTerrain, TerrainGrid } from "@/engine";
+import { CloudNormals, NearTerrain, TerrainGrid } from "@/engine";
 import { type RunwayFile, decodeAirports, decodeLandmarks, decodeRunways } from "@/lib/decode";
 
 const dir = path.resolve(import.meta.dirname, "../public/data");
@@ -11,6 +11,8 @@ const grid = (name: string) => new Uint8Array(gunzipSync(readFileSync(path.join(
 export const loadAirports = () => decodeAirports(readData("airports.json"));
 export const loadLandmarks = () => decodeLandmarks(readData("landmarks.json"));
 export const loadTerrain = () => new TerrainGrid(grid("terrain-elev.bin.gz"), grid("terrain-water.bin.gz"));
+
+export const loadClouds = (month: number) => new CloudNormals(grid(`clouds/${String(month).padStart(2, "0")}.bin.gz`));
 
 const runways = readData("runways.json") as RunwayFile;
 /** The runway and terrain inputs the app gives the engine for a pair of airports. */

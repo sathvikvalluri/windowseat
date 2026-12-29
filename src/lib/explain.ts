@@ -1,10 +1,15 @@
 import type { Recommendation, Side, Sighting } from "@/engine";
+import { monthName } from "./time";
 import { type Units, distance, elapsed } from "./format";
 
 const other = (side: Side): Side => (side === "left" ? "right" : "left");
 
+/** Typical clear shares along the route, through all layers, above which a route counts as clear, and as mixed. */
+const CLEAR = 0.65;
+const MIXED = 0.4;
+
 /** Sentences built only from computed results. */
-export function explain(rec: Recommendation, units: Units = "km", avoidSun = false): string[] {
+export function explain(rec: Recommendation, units: Units = "km", avoidSun = false, month = 0): string[] {
   const out: string[] = [];
   const lead = rec.leader;
   const only = (side: Side, n: number) => {
@@ -42,6 +47,12 @@ export function explain(rec: Recommendation, units: Units = "km", avoidSun = fal
   const { left, right } = rec.sun.directSunMin;
   if (left + right > 0 && (avoidSun || Math.abs(left - right) > 45)) {
     out.push(`Direct sun falls mostly on the ${left > right ? "left" : "right"}, for about ${elapsed(Math.max(left, right) * 60)}.`);
+  }
+  if (rec.clearShare !== null && month) {
+    const name = monthName(month);
+    out.push(rec.clearShare >= CLEAR ? `Skies here are usually clear in ${name}, going by past years.`
+      : rec.clearShare >= MIXED ? `Some cloud is normal here in ${name}, going by past years, and the scores allow for it.`
+        : `This route is usually cloudy in ${name}, going by past years, so expect to miss some of these.`);
   }
   if (rec.side) {
     out.push(

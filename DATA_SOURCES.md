@@ -1,6 +1,6 @@
 # Data sources
 
-Checked on 2026-12-28. This is an engineering summary, not legal advice; recheck the terms before a commercial launch.
+Checked on 2026-12-28; satellite and cloud sources on 2026-12-29. This is an engineering summary, not legal advice; recheck the terms before a commercial launch.
 
 ## In use
 
@@ -14,6 +14,8 @@ Checked on 2026-12-28. This is an engineering summary, not legal advice; recheck
 | [AeroWhere Flight Tracks](https://source.coop/root-geospatial/flight-tracks) by Root Geospatial, derived from [adsb.lol](https://www.adsb.lol/docs/open-data/historical/) | Recorded paths, calibration and runway use, contiguous US | ODbL 1.0, credit "© AeroWhere by Root Geospatial" | Free, bundled |
 | [Wikimedia Commons](https://commons.wikimedia.org/), chosen through [Wikidata](https://www.wikidata.org/) | Landmark photos | Per photo: public domain, CC0, CC BY or CC BY-SA. Wikidata is CC0 | Free, bundled, credited beside each photo |
 | [Wikidata](https://www.wikidata.org/) | About 600 well-known peaks, volcanoes, waterfalls, fjords and dams, corrected names, and how well known each place is | CC0 | Free, stored in `pipeline/wikidata_places.json` |
+| [Sentinel-2 L2A 120 m mosaic](https://registry.opendata.aws/sentinel-s2-l2a-mosaic-120/) by Sentinel Hub | Ground colors in the window views | [CC BY 4.0](https://sentinel-s2-l2a-mosaic-120.s3.amazonaws.com/readme.html), credit "Contains modified Copernicus data 2019 processed by Sentinel Hub" | Free, bundled, commercial use allowed |
+| [ERA5 hourly data on single levels](https://doi.org/10.24381/cds.adbb2d47), read from the [public Google Cloud copy](https://github.com/google-research/arco-era5) | Typical cloud by month | [CC BY](https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels), credit "Contains modified Copernicus Climate Change Service information". Neither the European Commission nor ECMWF is responsible for its use | Free, bundled, commercial use allowed |
 | Curated landmarks | 212 famous places | Written for this project | Peaks checked against zoom-10 terrain |
 | [Archivo](https://github.com/Omnibus-Type/Archivo), [B612 Mono](https://github.com/polarsys/b612) | Typefaces | SIL OFL 1.1 | Free, bundled |
 

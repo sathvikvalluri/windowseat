@@ -8,7 +8,8 @@
 | Flight number to route | Feasible from a CC0 community list. It has no times and can be out of date. |
 | Live schedules | Not available free with commercial rights. The traveler supplies the departure time. |
 | Real flown paths | In use for the contiguous US, from adsb.lol data (ODbL). Elsewhere the route is estimated. OpenSky's data license is non-commercial. |
-| Weather and clouds | Out of scope. The app never implies it knows. |
+| Typical clouds | In use: monthly averages from ERA5. Said to be averages wherever they are shown. |
+| Live weather | Left out. The owner chose averages over forecasts, which also say little more than a week or so ahead. |
 
 ## Shape of the system
 
@@ -16,7 +17,7 @@
 pipeline/ (Python, offline)  ->  public/data/*  ->  browser
                                                     |- engine.worker.ts: recommendation
                                                     |- MapView: MapLibre globe
-                                                    '- WindowView: view drawn from terrain
+                                                    '- WindowView: view drawn from terrain, satellite colors and typical cloud
 ```
 
 | Path | Role |
@@ -83,18 +84,32 @@ the lower horizon seen from altitude.
 After dark, a high and nearly full moon lights open country faintly (at most 0.22 of daylight quality, falling with the cube of
 the lit fraction). That strength is a judgment, not a measurement. Moon position is tested to within one degree.
 
-### 4. Score (`recommend.ts`)
+### 4. Typical cloud (`clouds.ts`)
+
+`public/data/clouds/MM.bin.gz` holds, for each month and 0.5 degree cell, how often a view from the ground gets through low cloud,
+low and medium cloud, and all three layers. Each figure averages 180 hours, spread over the day, from ERA5 for 2013 to 2022. Layers are combined
+within each hour before averaging, because they tend to come on the same days. High cloud is mostly thin, so it counts as half
+opaque; that is a judgment.
+
+`clearShare` takes the layers between the aircraft and the landmark, over the landmark, where a sloping line of sight is lowest.
+Heights count from halfway up the relief around a landmark, so high peaks can stand clear above low cloud.
+The share multiplies the landmark's value, which makes the score an average over many such flights in that month.
+
+Limits: ERA5 is a weather model corrected with observations, and is known to be weaker on low cloud along cool coasts. A sight line that runs 20 km inside a layer counts as
+crossing all of it, which is a judgment, and longer ones are not penalized further. Peaks that make their own cloud are not captured. Time of day is averaged out. If the file will not load, the app assumes clear skies and says nothing about cloud.
+
+### 5. Score (`recommend.ts`)
 
 For each landmark and side, sampled every minute:
 
 ```
-value = importance * preference * sqrt(best quality) * (1 - exp(-quality minutes / 2.5))
+value = importance * preference * sqrt(best quality) * (1 - exp(-quality minutes / 2.5)) * typical clear share
 ```
 
 Values are sorted and summed with a factor of `0.88^rank`, so many minor sights cannot drown out a great one. Low-sun viewing adds to
 a side; "avoid direct sun" subtracts exposure. The displayed score is `100 (1 - exp(-raw / 3))`: a scenic index, not a probability.
 
-### 5. Uncertainty and verdict
+### 6. Uncertainty and verdict
 
 The flight is scored on five paths, at -1.5 to +1.5 standard deviations, weighted by a Gaussian. The outer four also carry the
 runway variations.
@@ -106,6 +121,15 @@ runway variations.
 The app reports the number of paths that agree instead of a confidence percentage.
 
 The weights, haze lengths and thresholds are reasoned choices, not fitted values. "Measured accuracy" below says how far they have been checked.
+
+## Window views
+
+`WindowView` marches a ray outward for each column of pixels over 400 m elevation tiles. Ground colors come from `Satellite`: bundled
+Sentinel-2 images from the local summer of 2019, about 600 m per pixel at the equator, with 150 m squares around the 1,101 largest airports. They are real
+colors, but not of the day: snow, crops and leaves do not follow the season, and buildings are flat. Open sea is one color.
+
+`cloud-view.ts` draws the typical amount of cloud in three layers. The noise is ranked so that it covers exactly the stated share of
+the sky. The shapes are invented, the caption says so, and a button hides them.
 
 ## Offline and fallbacks
 
@@ -127,14 +151,16 @@ days. The reference is the engine's own answer on the path actually flown.
 
 | Route used | Named a side, and it was right | "Clear" verdict, and it was right |
 | --- | --- | --- |
-| Recorded | 295 of 313 (94%) | 62 of 64 (97%) |
-| Recorded, without runway variations | 292 of 315 (93%) | 66 of 70 (94%) |
-| Estimated | 213 of 268 (79%) | 30 of 32 (94%) |
-| Estimated, without runway variations | 231 of 283 (82%) | 44 of 49 (90%) |
+| Recorded | 289 of 321 (90%) | 61 of 65 (94%) |
+| Recorded, without runway variations | 295 of 335 (88%) | 72 of 79 (91%) |
+| Estimated | 214 of 281 (76%) | 24 of 25 (96%) |
+| Estimated, without runway variations | 225 of 289 (78%) | 37 of 39 (95%) |
 
 The rest got "either side". Testing runway variations makes little difference: slightly better on recorded routes and slightly
 worse on estimated ones, both within what chance could produce. They are kept because they show which sights depend on the
-runway. This measures the cost of not knowing the route. It does **not** show that the scoring matches what passengers see. All
+runway. This measures the cost of not knowing the route.
+Typical cloud for June is counted on both sides of the comparison. With clear skies assumed instead (`--clear-skies`) the first
+row was 298 of 317 (94%) and 59 of 61 (97%), so counting cloud makes the pick a little more sensitive to the route. It does **not** show that the scoring matches what passengers see. All
 cases assume an 11:00 departure in June.
 
 ### Against photos taken from aircraft

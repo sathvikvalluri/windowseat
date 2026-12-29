@@ -64,9 +64,9 @@ test("preferences are stored in the link and survive a reload", async ({ page })
   await page.goto(SEA_PDX);
   await page.getByRole("button", { name: "Coasts and islands" }).click();
   await expect(page).toHaveURL(/prefs=coasts/);
-  await expect(page.getByRole("heading", { name: "Sit on the right" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Either side works" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Sit on the right" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Either side works" })).toBeVisible();
 });
 
 test("a bad link fails politely", async ({ page }) => {
@@ -103,4 +103,27 @@ test("a polar flight gets a view from above the pole", async ({ page }) => {
   await page.goto("/?from=JFK&to=HKG&date=2026-06-20&time=11:00");
   await page.getByLabel("Position in flight").fill("23400");
   await expect(page.getByRole("img", { name: "The flight seen from above the North Pole" })).toBeVisible();
+});
+
+test("window views use satellite colors and typical clouds that can be hidden", async ({ page }) => {
+  const colors: string[] = [];
+  page.on("response", (r) => { if (r.ok() && /satellite\/(7|near)\//.test(r.url())) colors.push(r.url()); });
+  await page.goto("/?from=SEA&to=PDX&date=2027-01-15&time=11:00");
+  await expect(page.getByRole("heading", { level: 1, name: /Sit on|Either side/ })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "This route is usually cloudy in January, going by past years" })).toBeVisible();
+  await expect(page.getByText(/January average, not a forecast, and its shapes are made up/)).toBeVisible();
+  await expect.poll(() => colors.some((u) => u.includes("near/SEA")) && colors.some((u) => u.includes("satellite/7/"))).toBe(true);
+  const cloudy = page.getByRole("img", { name: "Simulated view from the left side, with typical clouds" });
+  await expect(cloudy).toBeVisible();
+  await page.getByRole("button", { name: "Show typical clouds" }).click();
+  await expect(cloudy).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Show typical clouds" })).toHaveAttribute("aria-pressed", "false");
+});
+
+test("still answers when the cloud averages will not load", async ({ page }) => {
+  await page.route("**/data/clouds/**", (r) => r.abort());
+  await page.goto("/?from=SEA&to=PDX&date=2027-01-15&time=11:00");
+  await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
+  await expect(page.getByText(/going by past years/)).toHaveCount(0);
 });

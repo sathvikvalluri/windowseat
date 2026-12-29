@@ -1,5 +1,7 @@
 import { type LatLon, type Trajectory, norm180, toRad } from "@/engine";
 import { DATA_VERSION, dataUrl } from "./assets";
+import { cloudFile, loadSatelliteIndex } from "./client-data";
+import { SATELLITE_ZOOM, satelliteTiles } from "./satellite";
 import { TILE_HOST } from "./tiles";
 
 /** A flight kept on this device. The address search holds everything needed to rebuild it. */
@@ -25,7 +27,7 @@ const TILES = "tiles-v1";
 
 const CORE = [
   "airports.json", "landmarks.json", "photos.json", "runways.json", "terrain-elev.bin.gz", "terrain-water.bin.gz",
-  "terrain-near/index.json", "tracks/index.json", ...["land", "lakes", "rivers", "borders", "places"].map((n) => `map/${n}.json`),
+  "terrain-near/index.json", "satellite/index.json", "tracks/index.json", ...["land", "lakes", "rivers", "borders", "places"].map((n) => `map/${n}.json`),
 ];
 
 export const offlineSupported = () => "serviceWorker" in navigator && "caches" in window;
@@ -95,8 +97,12 @@ export interface SaveInput {
 /** Store everything a flight needs. Throws, saving nothing in the list, if a required file will not load. */
 export async function saveFlight({ flight, trajectory, recorded, photoFiles, workerFiles }: SaveInput): Promise<void> {
   const near = new Set((await (await fetch(dataUrl("terrain-near/index.json"))).json()) as string[]);
+  const satellite = await loadSatelliteIndex();
+  const ground = new Set(trajectory.samples.flatMap((s) => satelliteTiles(s, 200)));
   const files = [
-    ...CORE,
+    ...CORE, cloudFile(Number(flight.date.slice(5, 7))),
+    ...satellite.tiles.filter((t) => ground.has(t)).map((t) => `satellite/${SATELLITE_ZOOM}/${t}.webp`),
+    ...satellite.near.filter((c) => c === flight.from || c === flight.to).map((c) => `satellite/near/${c}.webp`),
     ...[flight.from, flight.to].filter((c) => near.has(c)).map((c) => `terrain-near/${c}.bin`),
     ...(recorded ? [`tracks/${flight.from}.json`] : []),
     ...photoFiles.map((f) => `photos/${f}`),

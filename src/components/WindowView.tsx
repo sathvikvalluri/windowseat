@@ -1,10 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import {
-  type Landmark, type Side, type TrajectorySample, EARTH_RADIUS_KM, clamp, depressionDeg, destination,
+  type CloudNormals, type Landmark, type Side, type TrajectorySample, EARTH_RADIUS_KM, clamp, depressionDeg, destination,
   distanceKm, horizonDipDeg, horizonKm, initialBearing, norm180, smoothstep, sunPosition, toDeg, toRad,
 } from "@/engine";
+import { drawClouds } from "@/lib/cloud-view";
 import type { DetailTerrain } from "@/lib/detail-terrain";
+import type { Satellite } from "@/lib/satellite";
 
 const W = 216;
 const H = 300;
@@ -56,30 +58,35 @@ interface Props {
   state: TrajectorySample;
   epochMs: number;
   terrain: DetailTerrain | null;
+  /** Ground colors. Without them, colors follow elevation. */
+  satellite: Satellite | null;
+  /** Typical cloud to draw, or null for clear skies. */
+  clouds: CloudNormals | null;
   /** City lights to draw after dark. */
   cities: Landmark[];
 }
 
 /**
- * The view from one window, drawn from the elevation grid. For each column a ray
+ * The view from one window: satellite colors laid over the elevation grid. For each column a ray
  * marches outward and fills upward to the highest terrain angle seen so far.
  */
-export function WindowView({ side, state, epochMs, terrain, cities }: Props) {
+export function WindowView({ side, state, epochMs, terrain, satellite, clouds, cities }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const lastDraw = useRef(0);
   const [loads, setLoads] = useState(0);
 
   useEffect(() => {
-    if (!terrain) return;
     let timer = 0;
-    const off = terrain.onLoad(() => { clearTimeout(timer); timer = window.setTimeout(() => setLoads((n) => n + 1), 120); });
-    return () => { off(); clearTimeout(timer); };
-  }, [terrain]);
+    const redraw = () => { clearTimeout(timer); timer = window.setTimeout(() => setLoads((n) => n + 1), 120); };
+    const offs = [terrain?.onLoad(redraw), satellite?.onLoad(redraw)];
+    return () => { offs.forEach((off) => off?.()); clearTimeout(timer); };
+  }, [terrain, satellite]);
 
   useEffect(() => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx) return;
     terrain?.request(state.lat, state.lon, 170);
+    satellite?.request(state, 240);
     // About ten frames a second is enough here and leaves time for the map.
     const wait = Math.max(0, 90 - (performance.now() - lastDraw.current));
     const timer = setTimeout(() => { lastDraw.current = performance.now(); draw(ctx); }, wait);
@@ -88,6 +95,8 @@ export function WindowView({ side, state, epochMs, terrain, cities }: Props) {
     function draw(ctx: CanvasRenderingContext2D) {
     const img = ctx.createImageData(W, H);
     const px = img.data;
+    const depthKm = new Float32Array(W * H).fill(Infinity);
+    const photo: RGB = [0, 0, 0];
     const altM = Math.max(120, state.altM);
     const axis = state.headingDeg + (side === "right" ? 90 : -90);
     const sun = sunPosition(epochMs, state.lat, state.lon);
@@ -147,12 +156,33 @@ export function WindowView({ side, state, epochMs, terrain, cities }: Props) {
           shade *= clamp(1 - (lit - elev) / (reach * 420), 0.45, 1.28);
         }
         let c: RGB = water ? [30, 72, 100] : land(elev, lat);
+        if (satellite?.color(lat, lon, photo)) {
+          c = photo;
+          // The images already hold some shadow, so add only half as much.
+          if (!water) shade = light + (shade - light) * 0.5;
+        }
         c = [Math.min(255, c[0] * shade), Math.min(255, c[1] * shade), Math.min(255, c[2] * shade)];
         c = mix(c, horizon, haze);
         const top = Math.max(0, row);
-        for (let yy = top; yy < filled; yy++) put(col, yy, c);
+        for (let yy = top; yy < filled; yy++) { put(col, yy, c); depthKm[yy * W + col] = d; }
         filled = top;
       }
+    }
+    if (clouds) {
+      const dirs = Array.from({ length: W }, (_, col) => heading(axis + (col - W / 2) * DEG_PER_PX));
+      const lit = 0.12 + 0.88 * smoothstep(-6, 10, sun.elevationDeg);
+      drawClouds({
+        width: W, height: H, px, depthKm, altM,
+        groundM: terrain ? terrain.elevation(state.lat, norm180(state.lon)) : 0,
+        depressionOf: (row) => row * DEG_PER_PX - TOP_DEG,
+        place: (col, km) => {
+          const cos = Math.cos(km / EARTH_RADIUS_KM);
+          const sin = Math.sin(km / EARTH_RADIUS_KM);
+          const [dx, dy, dz] = dirs[col];
+          return { lat: latOf(cos * sinLat + sin * dz), lon: lonOf(cos * cosLat * cosLon + sin * dx, cos * cosLat * sinLon + sin * dy) };
+        },
+        color: mix([250 * lit, 251 * lit, 253 * lit], horizon, 0.12), horizon,
+      }, clouds);
     }
     ctx.putImageData(img, 0, 0);
 
@@ -196,11 +226,11 @@ export function WindowView({ side, state, epochMs, terrain, cities }: Props) {
       }
     }
     }
-  }, [side, state, epochMs, terrain, cities, loads]);
+  }, [side, state, epochMs, terrain, satellite, clouds, cities, loads]);
 
   return (
     <div className="porthole">
-      <canvas ref={ref} width={W} height={H} role="img" aria-label={`Simulated view from the ${side} side`} />
+      <canvas ref={ref} width={W} height={H} role="img" aria-label={`Simulated view from the ${side} side${clouds ? ", with typical clouds" : ""}`} />
     </div>
   );
 }

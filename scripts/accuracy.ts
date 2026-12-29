@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { type Recommendation, type Trajectory, estimateTrajectory, recommend, trajectoryFromFixes } from "@/engine";
 import { zonedToUtc } from "@/lib/time";
-import { airportInputs, loadAirports, loadLandmarks, loadTerrain } from "./data-node";
+import { airportInputs, loadAirports, loadClouds, loadLandmarks, loadTerrain } from "./data-node";
 
 type Fix = [number, number, number, number];
 interface Case { from: string; to: string; n: number; spread: number | null; typical: Fix[]; actual: Fix[] }
@@ -15,6 +15,8 @@ const cases: Case[] = JSON.parse(readFileSync("pipeline/cache/holdout.json", "ut
 const by = new Map(loadAirports().map((a) => [a.iata, a]));
 const landmarks = loadLandmarks();
 const terrain = loadTerrain();
+// --clear-skies leaves typical cloud out, to see what it changes.
+const clouds = process.argv.includes("--clear-skies") ? undefined : loadClouds(6);
 const fixes = (f: Fix[]) => f.map(([t, lat, lon, altM]) => ({ t, lat, lon, altM }));
 
 const tally = { estimate: newTally(), recorded: newTally(), "estimate, one path near airports": newTally(), "recorded, one path near airports": newTally() };
@@ -42,7 +44,7 @@ for (const c of cases) {
   const departureMs = zonedToUtc("2026-06-20", "11:00", from.timeZone)!;
   const { runways, nearTerrain } = airportInputs(c.from, c.to);
   const run = (trajectory: Trajectory, withRunways = true) =>
-    recommend({ trajectory, departureMs, landmarks, terrain, nearTerrain, runways: withRunways ? runways : undefined });
+    recommend({ trajectory, departureMs, landmarks, terrain, nearTerrain, clouds, runways: withRunways ? runways : undefined });
   // The flown path is known, so its own uncertainty is close to zero.
   const flown = { ...trajectoryFromFixes(fixes(c.actual)), crossTrackSigmaKm: () => 0.5 };
   const truth = run(flown, false);

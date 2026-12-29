@@ -83,5 +83,5 @@ Choose "Save for offline" on a flight, then open WindowSeat in the same browser 
 
 Within the contiguous US, 5,844 airport pairs (each direction counted) use a real recorded flight from one of eight days in 2026.
 Every other route is an estimate: the shortest path with a typical climb and descent. The app does not know which runway will be
-in use, so it tests the likely directions unless you choose one. There is no live flight data, weather or clouds, and flight
+in use, so it tests the likely directions unless you choose one. Cloud is counted as the average for the month, not a forecast. There is no live flight data or weather, and flight
 numbers come from a community list without times. The app says so wherever it matters.

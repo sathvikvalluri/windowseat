@@ -29,6 +29,7 @@ Everything that could be built and tested here is done. What is left needs a per
 - [x] More landmarks outside North America and Europe, corrected names, and importance balanced by how well known a place is
 - [x] Sunlight at each landmark, moonlight, and finer terrain checks near airports
 - [x] Departure and arrival runway directions
+- [x] Typical cloud for each month in the scores, and satellite colors and clouds in the window views
 
 ## Phase 3: real flights and offline (built; import and deploy are left)
 

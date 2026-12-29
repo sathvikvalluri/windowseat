@@ -2,7 +2,7 @@
 import { estimateTrajectory, recommend } from "@/engine";
 import { explain } from "@/lib/explain";
 import { zonedToUtc } from "@/lib/time";
-import { airportInputs, loadAirports, loadLandmarks, loadTerrain } from "./data-node";
+import { airportInputs, loadAirports, loadClouds, loadLandmarks, loadTerrain } from "./data-node";
 
 const time = <T>(f: () => T): [T, number] => {
   const t = performance.now();
@@ -18,6 +18,7 @@ const [airports, a] = time(loadAirports);
 const [landmarks, l] = time(loadLandmarks);
 const [terrain, t] = time(loadTerrain);
 console.log(`node ${process.version}, load: airports ${a.toFixed(0)} ms, landmarks ${l.toFixed(0)} ms, terrain ${t.toFixed(0)} ms`);
+const clouds = loadClouds(6);
 const by = new Map(airports.map((x) => [x.iata, x]));
 const verbose = process.argv.includes("--verbose");
 
@@ -30,7 +31,7 @@ for (const [from, to] of [["EWR", "SFO"], ["SEA", "PDX"], ["LHR", "FCO"], ["JFK"
   let r!: ReturnType<typeof recommend>;
   for (let i = 0; i < 12; i++) {
     const [tr, x] = time(() => estimateTrajectory(A, B));
-    const [res, y] = time(() => recommend({ trajectory: tr, departureMs, landmarks, terrain, ...airportInputs(from, to) }));
+    const [res, y] = time(() => recommend({ trajectory: tr, departureMs, landmarks, terrain, clouds, ...airportInputs(from, to) }));
     if (i >= 2) { route.push(x); rec.push(y); }
     r = res;
   }

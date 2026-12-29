@@ -1,7 +1,8 @@
-import { NearTerrain, TerrainGrid } from "@/engine";
+import { CloudNormals, NearTerrain, TerrainGrid } from "@/engine";
 import { type AirportFile, type LandmarkFile, type RunwayFile, decodeAirports, decodeLandmarks } from "./decode";
 import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
 import { dataUrl } from "./assets";
+import { Satellite, type SatelliteIndex } from "./satellite";
 import { type Airlines, bundledRoutes } from "./flights";
 
 async function get(url: string): Promise<Response> {
@@ -38,6 +39,16 @@ export const loadTerrain = once(async () => {
   return new TerrainGrid(elev, water);
 });
 
+const cloudFiles = new Map<string, () => Promise<CloudNormals>>();
+export const cloudFile = (month: number) => `clouds/${String(month).padStart(2, "0")}.bin.gz`;
+/** Typical cloud for a month, 1 to 12. */
+export function loadClouds(month: number): Promise<CloudNormals> {
+  const file = cloudFile(month);
+  let load = cloudFiles.get(file);
+  if (!load) cloudFiles.set(file, load = once(async () => new CloudNormals(await binary(dataUrl(file)))));
+  return load();
+}
+
 export const loadRunways = once(async () => (await (await get(dataUrl("runways.json"))).json()) as RunwayFile);
 
 const loadNearIndex = once(async () => new Set((await (await get(dataUrl("terrain-near/index.json"))).json()) as string[]));
@@ -69,6 +80,9 @@ export async function loadRecordedRoute(from: string, to: string): Promise<Recor
     return null; // the estimate still works without it
   }
 }
+
+export const loadSatelliteIndex = once(async () => (await (await get(dataUrl("satellite/index.json"))).json()) as SatelliteIndex);
+export const loadSatellite = once(async () => new Satellite(await loadSatelliteIndex()));
 
 /** Landmark index to [file, creator, license, license link, source page]. */
 export type Photo = [file: string, creator: string, license: string, licenseUrl: string, source: string];

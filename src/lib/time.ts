@@ -36,3 +36,7 @@ export const localDay = (epochMs: number, timeZone: string) =>
 export const zoneName = (epochMs: number, timeZone: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
     .formatToParts(epochMs).find((p) => p.type === "timeZoneName")?.value ?? timeZone;
+
+/** Month number, 1 to 12, to its English name. */
+export const monthName = (month: number) =>
+  new Intl.DateTimeFormat("en-US", { month: "long", timeZone: "UTC" }).format(Date.UTC(2026, month - 1, 1));

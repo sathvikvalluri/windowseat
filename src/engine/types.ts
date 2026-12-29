@@ -98,6 +98,8 @@ export interface Sighting {
   window: ViewingWindow;
   /** Contribution to the side's score. */
   value: number;
+  /** Typical share of the time, in this month, that cloud leaves it in view. Null when cloud was not counted. */
+  clearShare: number | null;
   /** Share of plausible paths (0 to 1) that keep the landmark on this side. */
   pathAgreement: number;
   /** Seen so close to an airport that the runway in use decides the side. */
@@ -150,4 +152,6 @@ export interface Recommendation {
   left: SideResult;
   right: SideResult;
   sun: SunSummary;
+  /** Typical share of clear sky along the route in this month. Null when cloud was not counted. */
+  clearShare: number | null;
 }

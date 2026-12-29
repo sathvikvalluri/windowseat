@@ -2,10 +2,10 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  type Airport, type Landmark, type Recommendation, type Side, distanceKm,
+  type Airport, type CloudNormals, type Landmark, type Recommendation, type Side, distanceKm,
   sampleAt,
 } from "@/engine";
-import { type Photo, loadAirports, loadLandmarks, loadPhotos, loadRecordedRoute, loadRunways, loadTerrain } from "@/lib/client-data";
+import { type Photo, loadAirports, loadClouds, loadLandmarks, loadPhotos, loadRecordedRoute, loadRunways, loadSatellite, loadTerrain } from "@/lib/client-data";
 import { DetailTerrain } from "@/lib/detail-terrain";
 import type { EngineRequest, EngineResponse } from "@/lib/engine.worker";
 import { type RunwayFile, decodeRunways } from "@/lib/decode";
@@ -13,9 +13,10 @@ import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
 import { report, watchErrors } from "@/lib/telemetry";
+import type { Satellite } from "@/lib/satellite";
 import { type RecordedRoute, planTrajectory } from "@/lib/tracks";
 import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
-import { localDay, localTime, zoneName, zonedToUtc } from "@/lib/time";
+import { localDay, monthName, localTime, zoneName, zonedToUtc } from "@/lib/time";
 import { FlightStrip } from "./FlightStrip";
 import { Itinerary, conditions, mergeSightings, sideLabel } from "./Itinerary";
 import { SaveButton, SavedList, useOfflineSupport } from "./Offline";
@@ -54,6 +55,8 @@ export function WindowSeat() {
   const [airports, setAirports] = useState<Airport[] | null>(null);
   const [landmarks, setLandmarks] = useState<Landmark[]>([]);
   const [terrain, setTerrain] = useState<DetailTerrain | null>(null);
+  const [satellite, setSatellite] = useState<Satellite | null>(null);
+  const [clouds, setClouds] = useState<{ month: number; normals: CloudNormals } | null>(null);
   const [query, setQuery] = useState<FlightQuery | null>(null);
   const [editing, setEditing] = useState(true);
   const [answer, setAnswer] = useState<{ key: string; rec: Recommendation } | null>(null);
@@ -71,6 +74,8 @@ export function WindowSeat() {
   const [storedTheme, setStoredTheme] = useStored("theme");
   const theme: Theme = storedTheme === "dark" || storedTheme === "light" ? storedTheme : systemDark ? "dark" : "light";
   const [storedUnits, setUnits] = useStored("units");
+  const [storedClouds, setStoredClouds] = useStored("clouds");
+  const showClouds = storedClouds !== "off";
   const units: Units = storedUnits === "km" ? "km" : "mi";
 
   // Start the worker and the route download first: once the map starts drawing, it holds up everything else.
@@ -124,6 +129,13 @@ export function WindowSeat() {
   }, [query, airports, route, pair]);
   const flight = plan && !("error" in plan) ? plan : null;
   const key = query ? toSearch(query) : "";
+  const month = query ? Number(query.date.slice(5, 7)) : 0;
+  useEffect(() => {
+    if (!month) return;
+    let current = true;
+    loadClouds(month).then((normals) => { if (current) setClouds({ month, normals }); }, () => {});
+    return () => { current = false; };
+  }, [month]);
 
   useEffect(() => {
     const w = worker.current;
@@ -140,10 +152,15 @@ export function WindowSeat() {
     };
     w.addEventListener("message", done);
     w.postMessage({
-      id, from: flight.from, to: flight.to, recorded: flight.recorded, known: flight.known, departureMs: flight.departureMs, preferences: query.prefs,
+      id, from: flight.from, to: flight.to, recorded: flight.recorded, known: flight.known, departureMs: flight.departureMs, month, preferences: query.prefs,
     } satisfies EngineRequest);
     return () => w.removeEventListener("message", done);
-  }, [flight, query, key]);
+  }, [flight, query, key, month]);
+
+  const drawnClouds = showClouds && clouds?.month === month ? clouds.normals : null;
+  // The answer comes first: satellite images only color the pictures.
+  useEffect(() => { if (answer) loadSatellite().then(setSatellite, () => {}); }, [answer]);
+  useEffect(() => { if (satellite && flight) void satellite.airports([flight.from, flight.to]); }, [satellite, flight]);
 
   // While preferences recompute, keep showing the previous result for the same flight.
   const sameFlight = (a: string, b: string) => a.replace(/&(dep|arr|prefs)=.*/, "") === b.replace(/&(dep|arr|prefs)=.*/, "");
@@ -316,7 +333,8 @@ export function WindowSeat() {
                           <h2 className={`font-semibold ${side === "left" ? "text-port" : "text-stbd"}`}>{side === "left" ? "Left" : "Right"}</h2>
                           <span className="font-mono text-[15px]" title="Scenic score, 0 to 100">{rec ? rec[side].score : "--"}</span>
                         </div>
-                        <WindowView side={side} state={state} epochMs={epochMs} terrain={terrain} cities={cities} />
+                        <WindowView side={side} state={state} epochMs={epochMs} terrain={terrain} satellite={satellite}
+                          clouds={drawnClouds} cities={cities} />
                         <p className="mt-2 min-h-[42px] text-[14px] leading-snug">
                           {s ? <>{s.landmark.name}<span className="block text-muted">{distance(s.window.distanceKm, units)} at its best</span></>
                             : <span className="text-muted">No landmark in view</span>}
@@ -324,14 +342,21 @@ export function WindowSeat() {
                       </div>
                     );
                   })}
-                  <p className="col-span-2 text-[13px] text-muted">
-                    Views are drawn from elevation data for {elapsed(t)} after take-off. They leave out clouds. Scores run from 0 to 100 and compare scenery, not certainty.
-                  </p>
+                  <div className="col-span-2 grid gap-2 text-[13px] text-muted">
+                    <button type="button" className="chip justify-self-start" aria-pressed={showClouds} onClick={() => setStoredClouds(showClouds ? "off" : "on")}>
+                      Show typical clouds
+                    </button>
+                    <p>
+                      Views are for {elapsed(t)} after take-off, drawn from elevation data and summer satellite images.{" "}
+                      {drawnClouds && `The amount of cloud is the ${monthName(month)} average, not a forecast, and its shapes are made up. `}
+                      Scores run from 0 to 100 and compare scenery, not certainty.
+                    </p>
+                  </div>
                 </section>
 
                 {rec && (
                   <ul className="grid gap-2">
-                    {explain(rec, units, query.prefs.includes("avoid-sun")).map((r) => <li key={r}>{r}</li>)}
+                    {explain(rec, units, query.prefs.includes("avoid-sun"), month).map((r) => <li key={r}>{r}</li>)}
                   </ul>
                 )}
 
@@ -393,7 +418,7 @@ export function WindowSeat() {
             {flight.from.city} to {flight.to.city}: {rec.side ? `sit on the ${rec.side}` : "either side"}
           </h1>
           <p>{query.flight} {localDay(flight.departureMs, flight.from.timeZone)}, {localTime(flight.departureMs, flight.from.timeZone)} local. About {elapsed(duration)}.</p>
-          {explain(rec, units, query.prefs.includes("avoid-sun")).map((r) => <p key={r}>{r}</p>)}
+          {explain(rec, units, query.prefs.includes("avoid-sun"), month).map((r) => <p key={r}>{r}</p>)}
           <table style={{ width: "100%", marginTop: "12pt", borderCollapse: "collapse" }}>
             <thead><tr>{["After take-off", "Side", "Landmark", "Distance", "Notes"].map((h) => <th key={h} style={{ textAlign: "left", borderBottom: "1px solid #000" }}>{h}</th>)}</tr></thead>
             <tbody>
@@ -407,7 +432,7 @@ export function WindowSeat() {
           </table>
           <p style={{ marginTop: "12pt" }}>{flight.recorded
             ? `Route from a flight recorded on ${longDate(flight.recorded.date)}. Data: AeroWhere by Root Geospatial and adsb.lol, ODbL 1.0.`
-            : "Estimated route and times."} Your flight may take another path. Does not account for weather.</p>
+            : "Estimated route and times."} Your flight may take another path. Clouds are counted as the average for the month. This is not a forecast.</p>
         </div>
       )}
     </>
@@ -418,12 +443,24 @@ const longDate = (iso: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(iso));
 
 function RouteNote({ recorded }: { recorded: RecordedRoute | null }) {
+  const pictures = (
+    <p>
+      Satellite colors: contains modified Copernicus Sentinel data 2019, processed by{" "}
+      <a className="underline" href="https://registry.opendata.aws/sentinel-s2-l2a-mosaic-120/">Sentinel Hub</a>,{" "}
+      <a className="underline" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Typical clouds: contains modified
+      Copernicus Climate Change Service information 2013 to 2022, from{" "}
+      <a className="underline" href="https://doi.org/10.24381/cds.adbb2d47">ERA5</a>.
+    </p>
+  );
   if (!recorded) {
     return (
+      <>
       <p>
         This route is an estimate: the shortest path between the airports with a typical climb and descent. Airlines route
         around weather and traffic, and clouds can hide everything.
       </p>
+      {pictures}
+      </>
     );
   }
   return (
@@ -439,6 +476,7 @@ function RouteNote({ recorded }: { recorded: RecordedRoute | null }) {
         from <a className="underline" href="https://www.adsb.lol/">adsb.lol</a>,{" "}
         <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>.
       </p>
+      {pictures}
     </>
   );
 }

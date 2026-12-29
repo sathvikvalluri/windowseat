@@ -1,3 +1,4 @@
+import { type CloudNormals, clearShare } from "./clouds";
 import { EARTH_RADIUS_KM, norm180, norm360, smoothstep, toRad } from "./geo";
 import { hasFavorite, likelyDirections, withRunways } from "./runways";
 import { type SkyVector, elevationFrom, moon, sunPosition, sunVector } from "./sun";
@@ -20,6 +21,8 @@ export interface RecommendInput {
   /** Directions the airports' runways allow. Leave an end out when its direction is already known. */
   runways?: { departure?: RunwayDirection[]; arrival?: RunwayDirection[] };
   preferences?: Preference[];
+  /** Typical cloud for the month of the flight. Without it, clear skies are assumed. */
+  clouds?: CloudNormals;
 }
 
 /** Sideways displacements tested, in standard deviations, with Gaussian weights. */
@@ -223,6 +226,21 @@ function viewsOf(
   return { left: sorted(best.left), right: sorted(best.right) };
 }
 
+/** Typical clear share over one side's views of a landmark, counting the better views for more. */
+function typicalClear(moments: Moment[], samples: TrajectorySample[], clouds?: CloudNormals): number {
+  if (!clouds || !moments.length) return 1;
+  let sum = 0;
+  let weight = 0;
+  let point = moments[0].point;
+  let shares = clouds.shares(point.lat, point.lon);
+  for (const m of moments) {
+    if (m.point !== point) { point = m.point; shares = clouds.shares(point.lat, point.lon); }
+    sum += m.q * clearShare(shares, samples[m.i].altM, point, m.look.distanceKm);
+    weight += m.q;
+  }
+  return sum / weight;
+}
+
 /** Diminishing returns: ten good views are better than one, but not ten times better. */
 function combine(values: number[]): number {
   return values
@@ -321,6 +339,10 @@ function windowAround(moments: Moment[], { samples, skies }: Path, category: Cat
   };
 }
 
+/** Typical share of clear sky, through all layers, averaged along the route. */
+const routeClear = (samples: TrajectorySample[], clouds: CloudNormals) =>
+  samples.reduce((sum, s) => sum + clouds.shares(s.lat, s.lon)[2], 0) / samples.length;
+
 export function recommend(input: RecommendInput): Recommendation {
   const { trajectory: tr, departureMs, landmarks, terrain } = input;
   const prefs = new Set(input.preferences ?? []);
@@ -359,7 +381,9 @@ export function recommend(input: RecommendInput): Recommendation {
         const minutes = views[side].reduce((s, m) => s + m.q, 0) * step;
         // The peak term stops a long, hazy, distant view from rivaling a short, close one.
         const peak = views[side].reduce((best, m) => Math.max(best, m.q), 0);
-        v[side] = weight * Math.sqrt(peak) * (1 - Math.exp(-minutes / TUNING.saturationMin));
+        // Cloud scales the whole value: seen half the time, a landmark is worth half as much on average.
+        v[side] = weight * Math.sqrt(peak) * (1 - Math.exp(-minutes / TUNING.saturationMin))
+          * typicalClear(views[side], paths[n].samples, input.clouds);
         if (v[side] > 0) perPath[n][side].push(v[side]);
         value[side] += (v[side] * w) / PATH_WEIGHT;
       }
@@ -376,6 +400,7 @@ export function recommend(input: RecommendInput): Recommendation {
         side,
         window,
         value: value[side],
+        clearShare: input.clouds ? typicalClear(moments, tr.samples, input.clouds) : null,
         pathAgreement: agree[side],
         runwayDependent: agree[side] < 0.75 && (
           (departures.length > 1 && window.bestS < TERMINAL_S) || (arrivals.length > 1 && window.bestS > tr.durationS - TERMINAL_S)),
@@ -429,5 +454,6 @@ export function recommend(input: RecommendInput): Recommendation {
     left: result("left"),
     right: result("right"),
     sun,
+    clearShare: input.clouds ? routeClear(tr.samples, input.clouds) : null,
   };
 }

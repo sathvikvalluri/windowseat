@@ -1,5 +1,5 @@
 import { type Airport, type Preference, type Recommendation, recommend } from "@/engine";
-import { loadLandmarks, loadNearTerrain, loadRunways, loadTerrain } from "./client-data";
+import { loadClouds, loadLandmarks, loadNearTerrain, loadRunways, loadTerrain } from "./client-data";
 import { decodeRunways } from "./decode";
 import { type KnownRunways, type RecordedRoute, planTrajectory } from "./tracks";
 
@@ -10,6 +10,8 @@ export interface EngineRequest {
   recorded: RecordedRoute | null;
   known: KnownRunways;
   departureMs: number;
+  /** Month of departure, 1 to 12, for typical cloud. */
+  month: number;
   preferences: Preference[];
 }
 export type EngineResponse =
@@ -22,15 +24,16 @@ loadTerrain().catch(() => {});
 loadRunways().catch(() => {});
 
 self.onmessage = async (e: MessageEvent<EngineRequest>) => {
-  const { id, from, to, recorded, known, departureMs, preferences } = e.data;
+  const { id, from, to, recorded, known, departureMs, month, preferences } = e.data;
   try {
-    // Runways and nearby terrain refine the answer. Without them there is still one.
-    const [landmarks, terrain, nearTerrain, runways] = await Promise.all([
+    // Runways, nearby terrain and typical cloud refine the answer. Without them there is still one.
+    const [landmarks, terrain, nearTerrain, runways, clouds] = await Promise.all([
       loadLandmarks(), loadTerrain(), loadNearTerrain([from.iata, to.iata]).catch(() => []), loadRunways().catch(() => ({})),
+      loadClouds(month).catch(() => undefined),
     ]);
     const t = performance.now();
     const result = recommend({
-      trajectory: planTrajectory(from, to, recorded, known), departureMs, landmarks, terrain, nearTerrain, preferences,
+      trajectory: planTrajectory(from, to, recorded, known), departureMs, landmarks, terrain, nearTerrain, preferences, clouds,
       runways: {
         departure: known.departureDeg === undefined ? decodeRunways(runways, from.iata) : undefined,
         arrival: known.arrivalDeg === undefined ? decodeRunways(runways, to.iata) : undefined,

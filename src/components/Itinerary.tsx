@@ -33,6 +33,7 @@ export function conditions(s: Sighting): string {
   else if (light === "low") notes.push("Low light");
   else if (light === "back") notes.push("Against the sun, so expect a silhouette or glare");
   else if (light === "front" && RELIEF.has(s.landmark.category)) notes.push("Sunlit on the side you see");
+  if (s.clearShare !== null && s.clearShare < 0.4) notes.push("Often behind cloud at this time of year");
   if (s.runwayDependent) notes.push("The side depends on the runway in use");
   else if (s.pathAgreement < 0.7 && !s.both) notes.push("Could be on the other side if the route shifts");
   return notes.join(". ");
