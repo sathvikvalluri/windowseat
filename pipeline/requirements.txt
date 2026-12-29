@@ -3,3 +3,5 @@ pillow>=11
 shapely>=2.0
 timezonefinder>=8
 pyarrow>=18
+rasterio>=1.4
+numcodecs>=0.15
