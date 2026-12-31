@@ -173,7 +173,8 @@ export function WindowSeat() {
     const rate = duration / Math.min(90, Math.max(40, duration / 200));
     let last = performance.now();
     let frame = requestAnimationFrame(function tick(now) {
-      const dt = Math.min(100, now - last) / 1000;
+      // Keep to time on slow devices, without a jump after the page was in the background.
+      const dt = Math.min(500, now - last) / 1000;
       last = now;
       setT((v) => {
         const next = (v ?? 0) + dt * rate;

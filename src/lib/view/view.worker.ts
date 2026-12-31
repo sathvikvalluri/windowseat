@@ -46,6 +46,8 @@ const latest = new Map<Side, ViewRequest>();
 /** What to draw next for each side, and how wide. */
 const waiting = new Map<Side, number>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+/** How long to rest before the next picture. */
+let rest = 0;
 let settle: ReturnType<typeof setTimeout> | undefined;
 
 /** New ground has loaded. Wait a moment for its neighbors, then draw again. */
@@ -89,11 +91,14 @@ function next() {
     const r = latest.get(side)!;
     const clouds = r.cloudMonth === null ? null : await loadClouds(r.cloudMonth).catch(() => null);
     const { state, epochMs, airports: [from, to] } = latest.get(side)!;
+    const started = performance.now();
     const view = renderView({ side, ...state, epochMs, clouds, cities, shapesLat: (from.lat + to.lat) / 2 }, ground, width);
     self.postMessage({ side, ...view } satisfies ViewResponse, { transfer: [view.data.buffer] });
+    // While the flight plays, leave time for the map on devices with few processors.
+    rest = r.playing ? Math.min(400, performance.now() - started) : 0;
     if (width < FULL && !r.playing && latest.get(side) === r) waiting.set(side, FULL);
     next();
-  }, 0);
+  }, rest);
 }
 
 self.onmessage = (e: MessageEvent<ViewRequest>) => {
