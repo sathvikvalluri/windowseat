@@ -1,8 +1,8 @@
 import { type LatLon, type Trajectory, norm180, toRad } from "@/engine";
 import { DATA_VERSION, dataUrl } from "./assets";
 import { cloudFile, loadSatelliteIndex } from "./client-data";
-import { SATELLITE_ZOOM, satelliteTiles } from "./satellite";
 import { TILE_HOST } from "./tiles";
+import { satelliteFiles } from "./view/satellite";
 
 /** A flight kept on this device. The address search holds everything needed to rebuild it. */
 export interface SavedFlight {
@@ -82,7 +82,7 @@ async function store(cacheName: string, urls: string[], optional: boolean): Prom
 /** Scripts, styles and fonts this page is running on, including those only the worker loaded. */
 function appFiles(workerFiles: string[]): string[] {
   const loaded = performance.getEntriesByType("resource").map((r) => r.name);
-  const own = [...loaded, ...workerFiles].filter((u) => u.startsWith(`${location.origin}/_next/static/`));
+  const own = [...loaded, ...workerFiles].map((u) => u.split("#")[0]).filter((u) => u.startsWith(`${location.origin}/_next/static/`));
   return ["/", "/vendor/maplibre-gl-worker.mjs", "/vendor/maplibre-gl-shared.mjs", ...new Set(own)];
 }
 
@@ -97,12 +97,9 @@ export interface SaveInput {
 /** Store everything a flight needs. Throws, saving nothing in the list, if a required file will not load. */
 export async function saveFlight({ flight, trajectory, recorded, photoFiles, workerFiles }: SaveInput): Promise<void> {
   const near = new Set((await (await fetch(dataUrl("terrain-near/index.json"))).json()) as string[]);
-  const satellite = await loadSatelliteIndex();
-  const ground = new Set(trajectory.samples.flatMap((s) => satelliteTiles(s, 200)));
   const files = [
     ...CORE, cloudFile(Number(flight.date.slice(5, 7))),
-    ...satellite.tiles.filter((t) => ground.has(t)).map((t) => `satellite/${SATELLITE_ZOOM}/${t}.webp`),
-    ...satellite.near.filter((c) => c === flight.from || c === flight.to).map((c) => `satellite/near/${c}.webp`),
+    ...satelliteFiles(await loadSatelliteIndex(), trajectory.samples, [flight.from, flight.to]),
     ...[flight.from, flight.to].filter((c) => near.has(c)).map((c) => `terrain-near/${c}.bin`),
     ...(recorded ? [`tracks/${flight.from}.json`] : []),
     ...photoFiles.map((f) => `photos/${f}`),

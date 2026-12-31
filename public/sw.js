@@ -12,10 +12,14 @@ self.addEventListener("activate", (e) => e.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
+// Both workers start from one script and find their own code through the part of the address after "#". A stored
+// response remembers the full address it was fetched from, so without this one worker would run the other's code.
+const nameless = (res) => new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
+
 async function stored(request, name, keep) {
   const cache = await caches.open(name);
   const hit = await cache.match(request);
-  if (hit) return hit;
+  if (hit) return request.destination === "worker" ? nameless(hit) : hit;
   try {
     const res = await fetch(request);
     if (res.ok && keep) await cache.put(request, res.clone()).catch(() => {}); // storage may be full

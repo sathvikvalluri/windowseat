@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CloudNormals, type Landmark, clearShare, destination, estimateTrajectory, recommend } from "@/engine";
 import { conditions } from "@/components/Itinerary";
-import { layerDistance } from "@/lib/cloud-view";
+import { layerDistance } from "@/lib/view/cloud-field";
 import { explain } from "@/lib/explain";
 import { loadClouds } from "../scripts/data-node";
 

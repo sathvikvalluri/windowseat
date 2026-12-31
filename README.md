@@ -70,7 +70,7 @@ airports or dates, and respects Do Not Track and Global Privacy Control. It is o
 ## Use it in the air
 
 Choose "Save for offline" on a flight, then open WindowSeat in the same browser with no connection. A short flight takes about
-15 MB. Window views are drawn with less detail offline.
+15 MB. Window views use coarser elevation offline.
 
 ## Read more
 

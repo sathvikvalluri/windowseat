@@ -57,8 +57,9 @@ test("a flight can be searched, read and scrubbed with the keyboard alone", asyn
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Play" })).toBeFocused();
   await reach("Position in flight", "slider");
+  await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
-  await expect(page.getByLabel("Position in flight")).toHaveAttribute("aria-valuetext", /1 min after take-off/);
+  await expect(page.getByLabel("Position in flight")).toHaveAttribute("aria-valuetext", /\b1 min after take-off/);
 });
 
 test("nothing is cut off at 320 pixels wide, which is what 400% zoom gives", async ({ page }) => {

@@ -2,7 +2,7 @@ import { CloudNormals, NearTerrain, TerrainGrid } from "@/engine";
 import { type AirportFile, type LandmarkFile, type RunwayFile, decodeAirports, decodeLandmarks } from "./decode";
 import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
 import { dataUrl } from "./assets";
-import { Satellite, type SatelliteIndex } from "./satellite";
+import type { SatelliteIndex } from "./view/satellite";
 import { type Airlines, bundledRoutes } from "./flights";
 
 async function get(url: string): Promise<Response> {
@@ -82,7 +82,6 @@ export async function loadRecordedRoute(from: string, to: string): Promise<Recor
 }
 
 export const loadSatelliteIndex = once(async () => (await (await get(dataUrl("satellite/index.json"))).json()) as SatelliteIndex);
-export const loadSatellite = once(async () => new Satellite(await loadSatelliteIndex()));
 
 /** Landmark index to [file, creator, license, license link, source page]. */
 export type Photo = [file: string, creator: string, license: string, licenseUrl: string, source: string];

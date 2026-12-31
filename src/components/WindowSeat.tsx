@@ -2,18 +2,16 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  type Airport, type CloudNormals, type Landmark, type Recommendation, type Side, distanceKm,
+  type Airport, type Landmark, type Recommendation, type Side, type Sighting, distanceKm,
   sampleAt,
 } from "@/engine";
-import { type Photo, loadAirports, loadClouds, loadLandmarks, loadPhotos, loadRecordedRoute, loadRunways, loadSatellite, loadTerrain } from "@/lib/client-data";
-import { DetailTerrain } from "@/lib/detail-terrain";
+import { type Photo, loadAirports, loadLandmarks, loadPhotos, loadRecordedRoute, loadRunways } from "@/lib/client-data";
 import type { EngineRequest, EngineResponse } from "@/lib/engine.worker";
 import { type RunwayFile, decodeRunways } from "@/lib/decode";
 import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
 import { report, watchErrors } from "@/lib/telemetry";
-import type { Satellite } from "@/lib/satellite";
 import { type RecordedRoute, planTrajectory } from "@/lib/tracks";
 import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
 import { localDay, monthName, localTime, zoneName, zonedToUtc } from "@/lib/time";
@@ -23,7 +21,7 @@ import { SaveButton, SavedList, useOfflineSupport } from "./Offline";
 import type { MapSighting } from "./MapView";
 import { RunwayChoice } from "./RunwayChoice";
 import { SearchForm } from "./SearchForm";
-import { WindowView } from "./WindowView";
+import { ViewPainter, WindowView } from "./WindowView";
 
 const MapView = dynamic(() => import("./MapView"), { ssr: false });
 
@@ -54,9 +52,7 @@ function useStored(key: string): [string | null, (v: string) => void] {
 export function WindowSeat() {
   const [airports, setAirports] = useState<Airport[] | null>(null);
   const [landmarks, setLandmarks] = useState<Landmark[]>([]);
-  const [terrain, setTerrain] = useState<DetailTerrain | null>(null);
-  const [satellite, setSatellite] = useState<Satellite | null>(null);
-  const [clouds, setClouds] = useState<{ month: number; normals: CloudNormals } | null>(null);
+  const [painter, setPainter] = useState<ViewPainter | null>(null);
   const [query, setQuery] = useState<FlightQuery | null>(null);
   const [editing, setEditing] = useState(true);
   const [answer, setAnswer] = useState<{ key: string; rec: Recommendation } | null>(null);
@@ -64,7 +60,8 @@ export function WindowSeat() {
   const [runways, setRunways] = useState<RunwayFile>({});
   const [route, setRoute] = useState<{ key: string; recorded: RecordedRoute | null } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [t, setT] = useState(0);
+  /** Seconds after take-off, or null until someone picks a moment. */
+  const [picked, setT] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
 
   useOfflineSupport();
@@ -98,8 +95,7 @@ export function WindowSeat() {
     loadLandmarks().then(setLandmarks, () => {});
     loadPhotos().then(setPhotos, () => {});
     loadRunways().then(setRunways, () => {});
-    loadTerrain().then((grid) => setTerrain(new DetailTerrain(grid)), () => {});
-    const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(0); };
+    const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(null); };
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
   }, []);
@@ -130,12 +126,6 @@ export function WindowSeat() {
   const flight = plan && !("error" in plan) ? plan : null;
   const key = query ? toSearch(query) : "";
   const month = query ? Number(query.date.slice(5, 7)) : 0;
-  useEffect(() => {
-    if (!month) return;
-    let current = true;
-    loadClouds(month).then((normals) => { if (current) setClouds({ month, normals }); }, () => {});
-    return () => { current = false; };
-  }, [month]);
 
   useEffect(() => {
     const w = worker.current;
@@ -157,10 +147,15 @@ export function WindowSeat() {
     return () => w.removeEventListener("message", done);
   }, [flight, query, key, month]);
 
-  const drawnClouds = showClouds && clouds?.month === month ? clouds.normals : null;
-  // The answer comes first: satellite images only color the pictures.
-  useEffect(() => { if (answer) loadSatellite().then(setSatellite, () => {}); }, [answer]);
-  useEffect(() => { if (satellite && flight) void satellite.airports([flight.from, flight.to]); }, [satellite, flight]);
+  // The answer comes first, so the pictures start loading after it.
+  const answered = !!answer;
+  useEffect(() => {
+    if (!answered) return;
+    const p = new ViewPainter();
+    setPainter(p);
+    return () => { p.stop(); setPainter(null); };
+  }, [answered]);
+  const airportsShown = useMemo<[Airport, Airport] | null>(() => (flight ? [flight.from, flight.to] : null), [flight]);
 
   // While preferences recompute, keep showing the previous result for the same flight.
   const sameFlight = (a: string, b: string) => a.replace(/&(dep|arr|prefs)=.*/, "") === b.replace(/&(dep|arr|prefs)=.*/, "");
@@ -170,6 +165,8 @@ export function WindowSeat() {
   useEffect(() => { if (verdict) report("answer", verdict); }, [verdict, pair]);
 
   const duration = flight?.trajectory.durationS ?? 0;
+  // Until someone picks a moment, show the best one: the ground at take-off says little about the flight.
+  const t = picked ?? (rec ? openingS(rec) : 0);
   useEffect(() => {
     if (!playing || !duration) return;
     // A whole flight plays in 40 to 90 seconds, whatever its length.
@@ -179,7 +176,7 @@ export function WindowSeat() {
       const dt = Math.min(100, now - last) / 1000;
       last = now;
       setT((v) => {
-        const next = v + dt * rate;
+        const next = (v ?? 0) + dt * rate;
         if (next >= duration) { setPlaying(false); return duration; }
         return next;
       });
@@ -200,7 +197,7 @@ export function WindowSeat() {
     history.pushState(null, "", toSearch(q));
     setQuery(q);
     setEditing(false);
-    setT(0);
+    setT(null);
     setPlaying(false);
     setFailure(null);
     focusAnswer.current = true;
@@ -333,8 +330,8 @@ export function WindowSeat() {
                           <h2 className={`font-semibold ${side === "left" ? "text-port" : "text-stbd"}`}>{side === "left" ? "Left" : "Right"}</h2>
                           <span className="font-mono text-[15px]" title="Scenic score, 0 to 100">{rec ? rec[side].score : "--"}</span>
                         </div>
-                        <WindowView side={side} state={state} epochMs={epochMs} terrain={terrain} satellite={satellite}
-                          clouds={drawnClouds} cities={cities} />
+                        <WindowView painter={painter} side={side} state={state} epochMs={epochMs} cloudMonth={showClouds ? month : null}
+                          airports={airportsShown!} playing={playing} />
                         <p className="mt-2 min-h-[42px] text-[14px] leading-snug">
                           {s ? <>{s.landmark.name}<span className="block text-muted">{distance(s.window.distanceKm, units)} at its best</span></>
                             : <span className="text-muted">No landmark in view</span>}
@@ -347,8 +344,8 @@ export function WindowSeat() {
                       Show typical clouds
                     </button>
                     <p>
-                      Views are for {elapsed(t)} after take-off, drawn from elevation data and summer satellite images.{" "}
-                      {drawnClouds && `The amount of cloud is the ${monthName(month)} average, not a forecast, and its shapes are made up. `}
+                      Views are for {elapsed(t)} after take-off, drawn from elevation data and summer satellite images, with small ground details filled in.{" "}
+                      {showClouds && `The amount of cloud is the ${monthName(month)} average, not a forecast, and its shapes are made up. `}
                       Scores run from 0 to 100 and compare scenery, not certainty.
                     </p>
                   </div>
@@ -388,7 +385,7 @@ export function WindowSeat() {
                       trajectory: flight.trajectory,
                       recorded: !!flight.recorded,
                       photoFiles: rec ? mergeSightings(rec, 80).flatMap((x) => photos[x.landmark.id]?.[0] ?? []) : [],
-                      workerFiles: workerFiles.current,
+                      workerFiles: [...workerFiles.current, ...(painter?.files ?? [])],
                     })} />
                     <button className="chip" onClick={() => print()}>Print flight guide</button>
                   </div>
@@ -407,7 +404,7 @@ export function WindowSeat() {
           {flight && state && (
             <FlightStrip trajectory={flight.trajectory} rec={rec} state={state} departureMs={flight.departureMs}
               playing={playing} units={units} place={place} onSeek={seek}
-              onPlay={() => { if (!playing && t >= duration) setT(0); setPlaying(!playing); }} />
+              onPlay={() => { if (!playing && (picked === null || t >= duration)) setT(0); setPlaying(!playing); }} />
           )}
         </div>
       </div>
@@ -437,6 +434,13 @@ export function WindowSeat() {
       )}
     </>
   );
+}
+
+/** The moment to open on: the best sighting from the recommended side. */
+function openingS(rec: Recommendation): number {
+  const side = rec.side ?? (rec.right.score > rec.left.score ? "right" : "left");
+  const best = rec[side].sightings.reduce<Sighting | null>((a, b) => (a && a.value >= b.value ? a : b), null);
+  return best?.window.bestS ?? 0;
 }
 
 const longDate = (iso: string) =>

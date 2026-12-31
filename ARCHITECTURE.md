@@ -17,13 +17,14 @@
 pipeline/ (Python, offline)  ->  public/data/*  ->  browser
                                                     |- engine.worker.ts: recommendation
                                                     |- MapView: MapLibre globe
-                                                    '- WindowView: view drawn from terrain, satellite colors and typical cloud
+                                                    '- view.worker.ts: window views from terrain, satellite colors and typical cloud
 ```
 
 | Path | Role |
 | --- | --- |
 | `src/engine` | Pure functions, no I/O or framework imports. Runs in Node, a worker or the page. |
 | `src/lib` | Data loading, offline storage, tile fallback, time zones, flight lookup, explanations, map style. |
+| `src/lib/view` | Draws the window views: ground, light and cloud. |
 | `src/components` | React interface. |
 | `pipeline` | Builds and validates the data files. |
 
@@ -124,12 +125,22 @@ The weights, haze lengths and thresholds are reasoned choices, not fitted values
 
 ## Window views
 
-`WindowView` marches a ray outward for each column of pixels over 400 m elevation tiles. Ground colors come from `Satellite`: bundled
-Sentinel-2 images from the local summer of 2019, about 600 m per pixel at the equator, with 150 m squares around the 1,101 largest airports. They are real
-colors, but not of the day: snow, crops and leaves do not follow the season, and buildings are flat. Open sea is one color.
+`src/lib/view` draws the pictures in a worker of its own, so a slow picture never holds up the page. `render.ts` is a pure function from
+a moment, a side and the ground to pixels. Each window first gets a quick picture 200 pixels wide, then one 432 wide; while the
+flight plays, only the quick one. `npx tsx scripts/render-views.ts out` draws sample views to PNG files, to see what a change does.
 
-`cloud-view.ts` draws the typical amount of cloud in three layers. The noise is ranked so that it covers exactly the stated share of
-the sky. The shapes are invented, the caption says so, and a button hides them.
+- **Ground.** Each column marches outward to find the terrain, and every pixel then gets its own distance and color. Heights come from
+  tiles of about 200 m near the aircraft and 400 m beyond. Colors come from Sentinel-2 images of the local summer of 2019: about 600 m
+  per pixel everywhere, and 150 m along the busiest routes, across the contiguous US and around the 1,101 largest airports. They are
+  real colors, but not of the day: snow, crops and leaves do not follow the season, and buildings are flat.
+- **Light.** The sun is where it is at that moment. Air scatters blue light and haze scatters all colors, both thinning out with height
+  (`atmosphere.ts`), which sets the sky, the horizon and how distant ground fades. The haze is that of a clear day, not a measurement.
+- **Clouds.** The amount in each of three layers is the monthly average. The patterns are ranked so that they cover exactly that share
+  of the sky (`cloud-field.ts`). Low and middle clouds have thickness and shade themselves and the ground; high cloud is a thin sheet.
+- **Invented.** Cloud shapes and heights within a layer, ground texture finer than the images, and the pattern of city lights. The
+  caption says so for the first two, and a button hides the clouds.
+
+A flight opens on the best sighting from the recommended side, because the ground at take-off says little about the flight.
 
 ## Offline and fallbacks
 

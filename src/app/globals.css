@@ -87,12 +87,36 @@ button, select { cursor: pointer; }
 .map-button:hover { border-color: var(--muted); }
 .map-button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
 
-/* An aircraft window: tall, softly squared, set in a molded frame. */
-.porthole {
-  position: relative; aspect-ratio: 0.72; border-radius: 46% / 34%; overflow: hidden;
-  border: 7px solid var(--field); box-shadow: 0 0 0 1px var(--line), inset 0 0 0 1px var(--line);
+/* A cabin window: wall panel, molded trim, then two panes set deep behind it, with the shade just showing at the top. */
+.cabin-window {
+  --wall: #dfe3e2; --wall-edge: #c3cac9; --trim: #f7f8f7; --trim-low: #c9cfce; --rim: #aeb6b5; --shade: #e9ebe9;
+  position: relative; aspect-ratio: 0.73; padding: 5% 5.5%; border-radius: 14px;
+  background: linear-gradient(100deg, var(--wall-edge), var(--wall) 22%, var(--wall) 78%, var(--wall-edge));
 }
-.porthole canvas { display: block; width: 100%; height: 100%; }
+:root[data-theme="dark"] .cabin-window { --wall: #3a4447; --wall-edge: #283134; --trim: #5a6568; --trim-low: #2a3336; --rim: #1a2123; --shade: #4d585b; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .cabin-window { --wall: #3a4447; --wall-edge: #283134; --trim: #5a6568; --trim-low: #2a3336; --rim: #1a2123; --shade: #4d585b; }
+}
+.cabin-window-trim {
+  height: 100%; padding: 6.5%; border-radius: 44% / 33%;
+  background: linear-gradient(172deg, var(--trim-low), var(--trim) 55%, var(--trim));
+  box-shadow: 0 1px 1px rgb(255 255 255 / .35), 0 -1px 2px rgb(0 0 0 / .22), 0 3px 7px rgb(0 0 0 / .16), inset 0 0 0 1px rgb(255 255 255 / .22);
+}
+.cabin-window-pane {
+  position: relative; height: 100%; overflow: hidden; border-radius: 42% / 31%; background: #6f8ea6;
+  box-shadow: 0 0 0 2px var(--rim), 0 0 0 3px rgb(255 255 255 / .28);
+}
+.cabin-window-pane canvas { display: block; width: 100%; height: 100%; }
+/* Depth: the edge of the opening shades the outer pane, and the inner pane catches a little cabin light. */
+.cabin-window-pane::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: 1;
+  background: linear-gradient(118deg, transparent 56%, rgb(255 255 255 / .07) 60%, rgb(255 255 255 / .02) 74%, transparent 78%);
+  box-shadow: inset 0 9px 12px -3px rgb(0 0 0 / .5), inset 0 0 0 3px rgb(20 26 28 / .55), inset 0 0 10px 3px rgb(0 0 0 / .34);
+}
+.cabin-window-pane::after {
+  content: ""; position: absolute; inset: 0 0 auto; height: 6.5%; z-index: 2;
+  background: linear-gradient(var(--shade), var(--shade) 70%, var(--rim)); box-shadow: 0 2px 5px rgb(0 0 0 / .4);
+}
 
 .scrub { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .scrub:focus-visible + .scrub-focus { outline: 2px solid var(--ink); outline-offset: 2px; }

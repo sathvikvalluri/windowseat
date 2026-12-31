@@ -52,6 +52,9 @@ test("scrubbing, playing and selecting a landmark move the plane", async ({ page
   await page.goto(SEA_PDX);
   await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
   const slider = page.getByLabel("Position in flight");
+  // Opens on the best view from the left, not on the runway.
+  await expect(slider).toHaveAttribute("aria-valuetext", /1\d min after take-off/);
+  await expect(page.getByRole("region", { name: "Compare sides" })).toContainText("Mount Rainier");
   await slider.fill("600");
   await expect(slider).toHaveAttribute("aria-valuetext", /10 min after take-off/);
   await page.getByRole("button", { name: /min Mount St\. Helens/ }).click();
@@ -107,14 +110,25 @@ test("a polar flight gets a view from above the pole", async ({ page }) => {
 
 test("window views use satellite colors and typical clouds that can be hidden", async ({ page }) => {
   const colors: string[] = [];
-  page.on("response", (r) => { if (r.ok() && /satellite\/(7|near)\//.test(r.url())) colors.push(r.url()); });
+  page.on("response", (r) => { if (r.ok() && /satellite\/(7|9|near)\//.test(r.url())) colors.push(r.url()); });
   await page.goto("/?from=SEA&to=PDX&date=2027-01-15&time=11:00");
   await expect(page.getByRole("heading", { level: 1, name: /Sit on|Either side/ })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "This route is usually cloudy in January, going by past years" })).toBeVisible();
   await expect(page.getByText(/January average, not a forecast, and its shapes are made up/)).toBeVisible();
-  await expect.poll(() => colors.some((u) => u.includes("near/SEA")) && colors.some((u) => u.includes("satellite/7/"))).toBe(true);
+  await expect.poll(() => colors.some((u) => u.includes("near/SEA")) && colors.some((u) => u.includes("satellite/7/"))
+    && colors.some((u) => u.includes("satellite/9/"))).toBe(true);
   const cloudy = page.getByRole("img", { name: "Simulated view from the left side, with typical clouds" });
   await expect(cloudy).toBeVisible();
+  // The picture has sky at the top, and more than one color.
+  await expect(cloudy).toHaveAttribute("data-drawn", "true", { timeout: 30_000 });
+  const [top, colorsSeen] = await cloudy.evaluate((c: HTMLCanvasElement) => {
+    const d = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    const seen = new Set<number>();
+    for (let i = 0; i < d.length; i += 4) seen.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+    return [[d[0], d[2]], seen.size];
+  });
+  expect(top[1]).toBeGreaterThan(top[0]);
+  expect(colorsSeen).toBeGreaterThan(500);
   await page.getByRole("button", { name: "Show typical clouds" }).click();
   await expect(cloudy).toHaveCount(0);
   await page.reload();

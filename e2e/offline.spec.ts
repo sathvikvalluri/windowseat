@@ -10,6 +10,8 @@ test("a saved flight opens without a connection, and can be removed", async ({ p
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.getByRole("button", { name: "Save for offline" }).click();
   await expect(page.getByText("it will work in the air")).toBeVisible({ timeout: 60_000 });
+  const picture = page.getByRole("img", { name: /Simulated view from the left/ });
+  await expect(picture).toHaveAttribute("data-drawn", "true", { timeout: 30_000 });
 
   // Clear the ordinary browser cache, so only what the app stored can answer.
   await (await context.newCDPSession(page)).send("Network.clearBrowserCache");
@@ -18,6 +20,7 @@ test("a saved flight opens without a connection, and can be removed", async ({ p
   await page.getByRole("button", { name: /^SEA to PDX.*sit on the left/ }).click();
   await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
   await expect(page.getByText("This route is a real flight")).toBeVisible();
+  await expect(picture).toHaveAttribute("data-drawn", "true", { timeout: 30_000 });
   const photo = page.getByRole("img", { name: "Mount Rainier", exact: true });
   await photo.scrollIntoViewIfNeeded();
   await expect.poll(() => photo.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(200);
