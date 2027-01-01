@@ -85,6 +85,8 @@ export async function loadRecordedRoute(from: string, to: string): Promise<Recor
       .sort((p, q) => distanceKm(x, p) - distanceKm(x, q)).slice(0, 4).map((y) => y.iata);
     const [as, bs] = [near(A), near(B)];
     const tries = [...as, from].flatMap((a) => [...bs, to].flatMap((b) => [[a, b, false], [b, a, true]] as [string, string, boolean][]));
+    // All at once, because one after another takes seconds on a slow connection.
+    await Promise.all([...new Set([from, to, ...as, ...bs])].map((a) => find(a, "")));
     for (const [a, b, back] of tries) {
       const row = await find(a, b);
       if (row) return borrowRoute(decodeTrack(row), { from: a, to: b }, back, A, B);
