@@ -29,7 +29,7 @@ export class TileStore<T> {
   private lastKey = -1;
   private last: T | null | undefined;
 
-  constructor(readonly zoom: number, private readonly max: number, private readonly load: (x: number, y: number) => Promise<T>, private readonly changed: () => void) {}
+  constructor(readonly zoom: number, private readonly max: number, private readonly load: (x: number, y: number) => Promise<T>, private readonly changed: (zoom: number, x: number, y: number) => void) {}
 
   /** Neighboring pixels almost always share a tile, so the last one is remembered. */
   get(tx: number, ty: number): T | null | undefined {
@@ -57,7 +57,7 @@ export class TileStore<T> {
       const tile = await this.load(tx, ty);
       if (this.tiles.has(key)) this.tiles.set(key, tile);
       this.lastKey = -1;
-      this.changed();
+      this.changed(this.zoom, tx, ty);
     } catch {
       this.tiles.delete(key); // retry on a later request
       this.lastKey = -1;

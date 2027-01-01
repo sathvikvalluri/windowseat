@@ -34,7 +34,7 @@ jobs:
             for part in aa ab ac ad; do
               code=$(curl -sIL -o /dev/null -w '%{http_code}' "$base.$part")
               [ "$code" = 200 ] || break
-              curl -fsSL --retry 3 "$base.$part"
+              curl -fsSL "$base.$part" # no --retry: it would start the part again in the middle of the stream
             done
           }
           cd pipeline

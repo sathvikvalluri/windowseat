@@ -1,7 +1,8 @@
 import { type LatLon, type Trajectory, norm180, toRad } from "@/engine";
 import { DATA_VERSION, dataUrl } from "./assets";
-import { cloudFile, loadSatelliteIndex } from "./client-data";
+import { cloudFile, loadBuildingIndex, loadSatelliteIndex } from "./client-data";
 import { TILE_HOST } from "./tiles";
+import { cellsNear } from "./view/buildings";
 import { satelliteFiles } from "./view/satellite";
 
 /** A flight kept on this device. The address search holds everything needed to rebuild it. */
@@ -27,7 +28,7 @@ const TILES = "tiles-v1";
 
 const CORE = [
   "airports.json", "landmarks.json", "photos.json", "runways.json", "terrain-elev.bin.gz", "terrain-water.bin.gz",
-  "terrain-near/index.json", "satellite/index.json", "tracks/index.json", ...["land", "lakes", "rivers", "borders", "places"].map((n) => `map/${n}.json`),
+  "terrain-near/index.json", "satellite/index.json", "buildings/index.json", "tracks/index.json", ...["land", "lakes", "rivers", "borders", "places"].map((n) => `map/${n}.json`),
 ];
 
 export const offlineSupported = () => "serviceWorker" in navigator && "caches" in window;
@@ -89,19 +90,22 @@ function appFiles(workerFiles: string[]): string[] {
 export interface SaveInput {
   flight: Omit<SavedFlight, "files" | "tiles" | "version">;
   trajectory: Trajectory;
-  recorded: boolean;
+  /** Departure airport whose recorded paths hold the route, or null for an estimate. */
+  trackFile: string | null;
   photoFiles: string[];
   workerFiles: string[];
 }
 
 /** Store everything a flight needs. Throws, saving nothing in the list, if a required file will not load. */
-export async function saveFlight({ flight, trajectory, recorded, photoFiles, workerFiles }: SaveInput): Promise<void> {
+export async function saveFlight({ flight, trajectory, trackFile, photoFiles, workerFiles }: SaveInput): Promise<void> {
   const near = new Set((await (await fetch(dataUrl("terrain-near/index.json"))).json()) as string[]);
+  const cells = new Set(trajectory.samples.flatMap((s) => cellsNear(s, 40)));
   const files = [
     ...CORE, cloudFile(Number(flight.date.slice(5, 7))),
     ...satelliteFiles(await loadSatelliteIndex(), trajectory.samples, [flight.from, flight.to]),
     ...[flight.from, flight.to].filter((c) => near.has(c)).map((c) => `terrain-near/${c}.bin`),
-    ...(recorded ? [`tracks/${flight.from}.json`] : []),
+    ...(trackFile ? [`tracks/${trackFile}.json`] : []),
+    ...(await loadBuildingIndex()).filter((c) => cells.has(c)).map((c) => `buildings/${c}.bin`),
     ...photoFiles.map((f) => `photos/${f}`),
   ];
   const tiles = tilesAlong(trajectory.samples, trajectory.distanceKm > 3000 ? 6 : 7);

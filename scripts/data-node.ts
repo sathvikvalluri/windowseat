@@ -6,6 +6,7 @@ import { type RunwayFile, decodeAirports, decodeLandmarks, decodeRunways } from 
 
 const dir = path.resolve(import.meta.dirname, "../public/data");
 export const readData = (name: string) => JSON.parse(readFileSync(path.join(dir, name), "utf8"));
+export const readBytes = (name: string) => new Uint8Array(readFileSync(path.join(dir, name))).buffer;
 const grid = (name: string) => new Uint8Array(gunzipSync(readFileSync(path.join(dir, name))));
 
 export const loadAirports = () => decodeAirports(readData("airports.json"));

@@ -12,16 +12,20 @@ import { explain } from "@/lib/explain";
 import { type Units, coordinates, distance, elapsed } from "@/lib/format";
 import type { Theme } from "@/lib/map-style";
 import { report, watchErrors } from "@/lib/telemetry";
+import { Player } from "@/lib/player";
 import { type RecordedRoute, planTrajectory } from "@/lib/tracks";
 import { type FlightQuery, PREFERENCES, parseQuery, toSearch } from "@/lib/query";
 import { localDay, monthName, localTime, zoneName, zonedToUtc } from "@/lib/time";
+import { ViewPainter } from "@/lib/view/painter";
 import { FlightStrip } from "./FlightStrip";
+import { Icon } from "./Icons";
 import { Itinerary, conditions, mergeSightings, sideLabel } from "./Itinerary";
 import { SaveButton, SavedList, useOfflineSupport } from "./Offline";
 import type { MapSighting } from "./MapView";
 import { RunwayChoice } from "./RunwayChoice";
 import { SearchForm } from "./SearchForm";
-import { ViewPainter, WindowView } from "./WindowView";
+import { Tabs } from "./Tabs";
+import { LargeWindow, WindowView } from "./WindowView";
 
 const MapView = dynamic(() => import("./MapView"), { ssr: false });
 
@@ -63,6 +67,10 @@ export function WindowSeat() {
   /** Seconds after take-off, or null until someone picks a moment. */
   const [picked, setT] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [player] = useState(() => new Player((t, on) => { setT(t); setPlaying(on); }));
+  /** What fills the large area: the map, or one window. */
+  const [stage, setStage] = useState<"map" | Side>("map");
+  const [viewsFail, setViewsFail] = useState(false);
 
   useOfflineSupport();
   useEffect(() => { report("open"); return watchErrors(); }, []);
@@ -95,10 +103,10 @@ export function WindowSeat() {
     loadLandmarks().then(setLandmarks, () => {});
     loadPhotos().then(setPhotos, () => {});
     loadRunways().then(setRunways, () => {});
-    const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(null); };
+    const back = () => { const q = parseQuery(location.search); setQuery(q); setEditing(!q); setT(null); setPlaying(false); player.stop(); setStage("map"); };
     addEventListener("popstate", back);
     return () => removeEventListener("popstate", back);
-  }, []);
+  }, [player]);
 
   const pair = query ? `${query.from}-${query.to}` : "";
   useEffect(() => {
@@ -151,10 +159,12 @@ export function WindowSeat() {
   const answered = !!answer;
   useEffect(() => {
     if (!answered) return;
-    const p = new ViewPainter();
+    const p = new ViewPainter(player, () => setViewsFail(true));
+    // The painter starts a worker, so it can only be made here.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPainter(p);
     return () => { p.stop(); setPainter(null); };
-  }, [answered]);
+  }, [answered, player]);
   const airportsShown = useMemo<[Airport, Airport] | null>(() => (flight ? [flight.from, flight.to] : null), [flight]);
 
   // While preferences recompute, keep showing the previous result for the same flight.
@@ -166,25 +176,16 @@ export function WindowSeat() {
 
   const duration = flight?.trajectory.durationS ?? 0;
   // Until someone picks a moment, show the best one: the ground at take-off says little about the flight.
-  const t = picked ?? (rec ? openingS(rec) : 0);
+  const opening = useMemo(() => (rec ? openingS(rec) : 0), [rec]);
+  const t = picked ?? opening;
+  const trajectory = flight?.trajectory ?? null;
+  useEffect(() => { player.load(trajectory); return () => player.stop(); }, [player, trajectory]);
+  useEffect(() => { if (picked === null) player.set(opening); }, [player, picked, opening]);
+  const cloudMonth = showClouds ? month : null;
+  const departureMs = flight?.departureMs ?? 0;
   useEffect(() => {
-    if (!playing || !duration) return;
-    // A whole flight plays in 40 to 90 seconds, whatever its length.
-    const rate = duration / Math.min(90, Math.max(40, duration / 200));
-    let last = performance.now();
-    let frame = requestAnimationFrame(function tick(now) {
-      // Keep to time on slow devices, without a jump after the page was in the background.
-      const dt = Math.min(500, now - last) / 1000;
-      last = now;
-      setT((v) => {
-        const next = (v ?? 0) + dt * rate;
-        if (next >= duration) { setPlaying(false); return duration; }
-        return next;
-      });
-      frame = requestAnimationFrame(tick);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [playing, duration]);
+    if (painter && airportsShown) painter.setScene({ airports: airportsShown, cloudMonth }, departureMs);
+  }, [painter, airportsShown, cloudMonth, departureMs]);
 
   const state = useMemo(() => (flight ? sampleAt(flight.trajectory, t) : null), [flight, t]);
   // Searching removes the form, which would drop keyboard focus to the top of the page.
@@ -200,9 +201,12 @@ export function WindowSeat() {
     setEditing(false);
     setT(null);
     setPlaying(false);
+    player.pause();
+    setT(null);
+    setStage("map");
     setFailure(null);
     focusAnswer.current = true;
-  }, []);
+  }, [player]);
   /** Change something about the same flight without adding to the browser history. */
   const refine = (change: Partial<FlightQuery>) => {
     if (!query) return;
@@ -210,7 +214,17 @@ export function WindowSeat() {
     history.replaceState(null, "", toSearch(q));
     setQuery(q);
   };
-  const seek = useCallback((s: number) => { setPlaying(false); setT(s); }, []);
+  const seek = useCallback((s: number) => player.seek(s, matchMedia("(prefers-reduced-motion: reduce)").matches), [player]);
+  /** Play from take-off the first time, and after that from wherever the flight is. */
+  const play = () => {
+    if (playing) { player.pause(); return; }
+    if (picked === null) player.set(0);
+    player.play();
+  };
+  const watch = () => {
+    if (!playing && stage === "map") setStage(rec?.side ?? "left");
+    play();
+  };
 
   const highlights = useMemo(() => (rec ? mergeSightings(rec, 40) : []), [rec]);
   const nearKey = highlights.filter((s) => t >= s.window.startS && t <= s.window.endS).map((s) => s.landmark.id).join();
@@ -240,7 +254,7 @@ export function WindowSeat() {
     return now.find((s) => s.landmark.points.length === 1) ?? now[0];
   };
 
-  const epochMs = flight ? flight.departureMs + t * 1000 : 0;
+  const sights = (side: Side) => rec?.[side].sightings ?? [];
   const problem = failure ?? (plan && "error" in plan ? plan.error : null);
   const loading = !!query && !!airports && route?.key !== pair;
   // On a slow device the map can delay the answer by seconds, so the first answer comes before it.
@@ -254,7 +268,7 @@ export function WindowSeat() {
       <div className="shell" data-state={flight ? "flight" : "search"}>
         <main className="panel">
           <header className="flex items-center justify-between px-6 pt-5">
-            <button className="code text-[17px]" onClick={() => { history.pushState(null, "", "/"); setQuery(null); setEditing(true); setPlaying(false); }}>
+            <button className="code text-[17px]" onClick={() => { history.pushState(null, "", "/"); setQuery(null); setEditing(true); player.pause(); setT(null); setStage("map"); }}>
               WindowSeat
             </button>
             <div className="flex gap-1 text-[14px]">
@@ -312,6 +326,7 @@ export function WindowSeat() {
                         {localDay(flight.departureMs, flight.from.timeZone)}, {localTime(flight.departureMs, flight.from.timeZone)}{" "}
                         {zoneName(flight.departureMs, flight.from.timeZone)}
                         <span className="block">About {elapsed(duration)}, {distance(flight.trajectory.distanceKm, units)}</span>
+                        <span className="block">{routeLabel(flight.recorded)}</span>
                       </p>
                     </div>
                     <button className="chip shrink-0" onClick={() => setEditing(true)}>Change</button>
@@ -319,20 +334,23 @@ export function WindowSeat() {
                 )}
 
                 <section aria-live="polite">
-                  {!rec ? !problem && <h1 className="display text-[38px] text-muted">Working out the view</h1> : <VerdictLine rec={rec} />}
+                  {!rec ? !problem && <h1 className="display text-[38px] text-muted">Working out the view</h1>
+                    : <VerdictLine rec={rec} reasons={explain(rec, units, query.prefs.includes("avoid-sun"), month)} />}
                 </section>
 
-                <section aria-label="Compare sides" className="grid grid-cols-2 gap-5">
+                <section aria-label="Compare sides" className="grid grid-cols-2 gap-x-5 gap-y-3">
                   {(["left", "right"] as const).map((side) => {
                     const s = inView(side);
                     return (
                       <div key={side}>
                         <div className="mb-2 flex items-baseline justify-between">
                           <h2 className={`font-semibold ${side === "left" ? "text-port" : "text-stbd"}`}>{side === "left" ? "Left" : "Right"}</h2>
-                          <span className="font-mono text-[15px]" title="Scenic score, 0 to 100">{rec ? rec[side].score : "--"}</span>
+                          <span className="text-[13px] text-muted" title="Scenic score, 0 to 100. It compares scenery, not certainty.">
+                            score <span className="font-mono text-[15px] text-ink">{rec ? rec[side].score : "--"}</span>
+                          </span>
                         </div>
-                        <WindowView painter={painter} side={side} state={state} epochMs={epochMs} cloudMonth={showClouds ? month : null}
-                          airports={airportsShown!} playing={playing} />
+                        <WindowView painter={viewsFail ? null : painter} side={side} sightings={sights(side)} units={units} clouds={showClouds}
+                          open={stage === side} onOpen={() => setStage(stage === side ? "map" : side)} />
                         <p className="mt-2 min-h-[42px] text-[14px] leading-snug">
                           {s ? <>{s.landmark.name}<span className="block text-muted">{distance(s.window.distanceKm, units)} at its best</span></>
                             : <span className="text-muted">No landmark in view</span>}
@@ -340,74 +358,88 @@ export function WindowSeat() {
                       </div>
                     );
                   })}
-                  <div className="col-span-2 grid gap-2 text-[13px] text-muted">
-                    <button type="button" className="chip justify-self-start" aria-pressed={showClouds} onClick={() => setStoredClouds(showClouds ? "off" : "on")}>
-                      Show typical clouds
-                    </button>
-                    <p>
-                      Views are for {elapsed(t)} after take-off, drawn from elevation data and summer satellite images, with small ground details filled in.{" "}
-                      {showClouds && `The amount of cloud is the ${monthName(month)} average, not a forecast, and its shapes are made up. `}
-                      Scores run from 0 to 100 and compare scenery, not certainty.
-                    </p>
-                  </div>
+                  {viewsFail && <p className="col-span-2 text-[14px] text-muted">This browser can&apos;t draw the window views, because WebGL is turned off. Everything else works.</p>}
+                  <button type="button" className="play-wide col-span-2" onClick={watch}>
+                    <Icon name={playing ? "pause" : "play"} />
+                    {playing ? "Pause the flight" : picked === null || t >= duration - 1 ? "Watch the flight" : "Continue the flight"}
+                  </button>
+                  <p className="col-span-2 text-[13px] text-muted">
+                    Views are {elapsed(t)} after take-off, drawn from real elevation, satellite and building data.
+                    {showClouds && ` Clouds are the ${monthName(month)} average, not a forecast, and their shapes are made up.`}
+                  </p>
                 </section>
 
-                {rec && (
-                  <ul className="grid gap-2">
-                    {explain(rec, units, query.prefs.includes("avoid-sun"), month).map((r) => <li key={r}>{r}</li>)}
-                  </ul>
-                )}
-
-                <fieldset>
-                  <legend className="mb-2 text-[17px] font-semibold">What matters to you</legend>
-                  <div className="flex flex-wrap gap-2">
-                    {PREFERENCES.map((p) => {
-                      const on = query.prefs.includes(p.id);
-                      return (
-                        <button key={p.id} type="button" className="chip" aria-pressed={on}
-                          onClick={() => refine({ prefs: on ? query.prefs.filter((x) => x !== p.id) : [...query.prefs, p.id] })}>
-                          {p.label}
+                <Tabs label="About this flight" tabs={[
+                  { id: "sights", label: "What you'll see", content: rec ? <Itinerary rec={rec} units={units} currentS={t} photos={photos} onSeek={seek} /> : null },
+                  { id: "options", label: "Options", content: (
+                    <div className="grid gap-7">
+                      <fieldset>
+                        <legend className="mb-2 text-[17px] font-semibold">What matters to you</legend>
+                        <div className="flex flex-wrap gap-2">
+                          {PREFERENCES.map((p) => {
+                            const on = query.prefs.includes(p.id);
+                            return (
+                              <button key={p.id} type="button" className="chip" aria-pressed={on}
+                                onClick={() => refine({ prefs: on ? query.prefs.filter((x) => x !== p.id) : [...query.prefs, p.id] })}>
+                                {p.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+                      <RunwayChoice from={flight.from} to={flight.to} departures={decodeRunways(runways, flight.from.iata)}
+                        arrivals={decodeRunways(runways, flight.to.iata)} query={query} onChange={refine} />
+                      <div>
+                        <h2 className="mb-2 text-[17px] font-semibold">Window views</h2>
+                        <button type="button" className="chip" aria-pressed={showClouds} onClick={() => setStoredClouds(showClouds ? "off" : "on")}>
+                          Show typical clouds
                         </button>
-                      );
-                    })}
-                  </div>
-                </fieldset>
+                      </div>
+                    </div>
+                  ) },
+                  { id: "about", label: "Route and sources", content: <RouteNote recorded={flight.recorded} /> },
+                ]} />
 
-                <RunwayChoice from={flight.from} to={flight.to} departures={decodeRunways(runways, flight.from.iata)}
-                  arrivals={decodeRunways(runways, flight.to.iata)} query={query} onChange={refine} />
-
-                {rec && <Itinerary rec={rec} units={units} currentS={t} photos={photos} onSeek={seek} />}
-
-                <section className="grid gap-3 text-[14px] text-muted">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <SaveButton key={key} search={key} ready={!!rec && answer?.key === key} input={() => ({
-                      flight: { search: key, from: flight.from.iata, to: flight.to.iata, date: query.date, time: query.time,
-                        verdict: rec?.side ? `sit on the ${rec.side}` : "either side" },
-                      trajectory: flight.trajectory,
-                      recorded: !!flight.recorded,
-                      photoFiles: rec ? mergeSightings(rec, 80).flatMap((x) => photos[x.landmark.id]?.[0] ?? []) : [],
-                      workerFiles: [...workerFiles.current, ...(painter?.files ?? [])],
-                    })} />
-                    <button className="chip" onClick={() => print()}>Print flight guide</button>
-                  </div>
-                  <RouteNote recorded={flight.recorded} />
-                </section>
+                <div className="flex flex-wrap items-center gap-2 text-[14px] text-muted">
+                  <SaveButton key={key} search={key} ready={!!rec && answer?.key === key} input={() => ({
+                    flight: { search: key, from: flight.from.iata, to: flight.to.iata, date: query.date, time: query.time,
+                      verdict: rec?.side ? `sit on the ${rec.side}` : "either side" },
+                    trajectory: flight.trajectory,
+                    trackFile: flight.recorded ? (flight.recorded.borrowed?.from ?? flight.from.iata) : null,
+                    photoFiles: rec ? mergeSightings(rec, 80).flatMap((x) => photos[x.landmark.id]?.[0] ?? []) : [],
+                    workerFiles: [...workerFiles.current, ...(painter?.files ?? [])],
+                  })} />
+                  <button className="chip" onClick={() => print()}>Print flight guide</button>
+                </div>
               </>
             )}
           </div>
         </main>
 
-        <div className="stage">
+        <section className="stage" aria-label="Map and window views">
           {showMap && (
-            <MapView theme={theme} trajectory={flight?.trajectory ?? null} from={flight?.from ?? null} to={flight?.to ?? null}
-              state={state} sightings={mapSightings} onPick={(s) => seek(s.window.bestS)} />
+            <MapView theme={theme} trajectory={trajectory} from={flight?.from ?? null} to={flight?.to ?? null} player={flight ? player : null}
+              state={state} sightings={mapSightings} covered={stage !== "map"} onPick={(s) => seek(s.window.bestS)} />
           )}
-          {flight && state && (
-            <FlightStrip trajectory={flight.trajectory} rec={rec} state={state} departureMs={flight.departureMs}
-              playing={playing} units={units} place={place} onSeek={seek}
-              onPlay={() => { if (!playing && (picked === null || t >= duration)) setT(0); setPlaying(!playing); }} />
+          {flight && stage !== "map" && !viewsFail && (
+            <LargeWindow painter={painter} side={stage} sightings={sights(stage)} units={units} clouds={showClouds}>
+              <button type="button" className="large-window-clouds" aria-pressed={showClouds} onClick={() => setStoredClouds(showClouds ? "off" : "on")}>
+                {showClouds ? "Hide clouds" : "Show clouds"}
+              </button>
+            </LargeWindow>
           )}
-        </div>
+          {flight && !viewsFail && (
+            <div className="stage-switch" role="group" aria-label="What to show here">
+              {([["map", "Map"], ["left", "Left window"], ["right", "Right window"]] as const).map(([id, label]) => (
+                <button key={id} type="button" aria-pressed={stage === id} onClick={() => setStage(id)}>{label}</button>
+              ))}
+            </div>
+          )}
+        </section>
+        {flight && state && (
+          <FlightStrip trajectory={flight.trajectory} rec={rec} state={state} departureMs={flight.departureMs}
+            playing={playing} units={units} place={place} onSeek={seek} onPlay={play} sights={highlights} player={player} />
+        )}
       </div>
 
       {flight && rec && query && (
@@ -429,7 +461,7 @@ export function WindowSeat() {
             </tbody>
           </table>
           <p style={{ marginTop: "12pt" }}>{flight.recorded
-            ? `Route from a flight recorded on ${longDate(flight.recorded.date)}. Data: AeroWhere by Root Geospatial and adsb.lol, ODbL 1.0.`
+            ? `${routeLabel(flight.recorded)}. Flight path data: adsb.lol and AeroWhere by Root Geospatial, ODbL 1.0.`
             : "Estimated route and times."} Your flight may take another path. Clouds are counted as the average for the month. This is not a forecast.</p>
         </div>
       )}
@@ -437,72 +469,96 @@ export function WindowSeat() {
   );
 }
 
-/** The moment to open on: the best sighting from the recommended side. */
+/** The moment to open on: the best sighting from the recommended side, away from the last minutes near the ground if possible. */
 function openingS(rec: Recommendation): number {
   const side = rec.side ?? (rec.right.score > rec.left.score ? "right" : "left");
-  const best = rec[side].sightings.reduce<Sighting | null>((a, b) => (a && a.value >= b.value ? a : b), null);
+  const worth = (s: Sighting) => s.value * (s.runwayDependent ? 0.5 : 1);
+  const best = rec[side].sightings.reduce<Sighting | null>((a, b) => (a && worth(a) >= worth(b) ? a : b), null);
   return best?.window.bestS ?? 0;
 }
 
 const longDate = (iso: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(iso));
 
-function RouteNote({ recorded }: { recorded: RecordedRoute | null }) {
-  const pictures = (
-    <p>
-      Satellite colors: contains modified Copernicus Sentinel data 2019, processed by{" "}
-      <a className="underline" href="https://registry.opendata.aws/sentinel-s2-l2a-mosaic-120/">Sentinel Hub</a>,{" "}
-      <a className="underline" href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Typical clouds: contains modified
-      Copernicus Climate Change Service information 2013 to 2022, from{" "}
-      <a className="underline" href="https://doi.org/10.24381/cds.adbb2d47">ERA5</a>.
-    </p>
-  );
-  if (!recorded) {
-    return (
-      <>
-      <p>
-        This route is an estimate: the shortest path between the airports with a typical climb and descent. Airlines route
-        around weather and traffic, and clouds can hide everything.
-      </p>
-      {pictures}
-      </>
-    );
-  }
+const shortDate = (iso: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(iso));
+function routeLabel(r: RecordedRoute | null): string {
+  if (!r) return "Estimated route";
+  if (r.borrowed) return `Estimated route, based on a real ${r.borrowed.from} to ${r.borrowed.to} flight`;
+  return `Route of a real flight, ${shortDate(r.date)}`;
+}
+
+const Out = ({ href, children }: { href: string; children: React.ReactNode }) => <a className="underline" href={href}>{children}</a>;
+
+function RouteNote({ recorded: r }: { recorded: RecordedRoute | null }) {
   return (
-    <>
-      <p>
-        {recorded.flights === 1
-          ? `This route is a real flight recorded on ${longDate(recorded.date)}, the only one we have between these airports.`
-          : `This route is a real flight from ${longDate(recorded.date)}, the most typical of the ${recorded.flights} we have on record.`}{" "}
-        Yours may go another way, and clouds can hide everything.
-      </p>
-      <p>
-        Flight paths: <a className="underline" href="https://source.coop/root-geospatial/flight-tracks">AeroWhere by Root Geospatial</a>,
-        from <a className="underline" href="https://www.adsb.lol/">adsb.lol</a>,{" "}
-        <a className="underline" href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>.
-      </p>
-      {pictures}
-    </>
+    <div className="grid gap-2 text-[14px]">
+      <details open>
+        <summary>The route</summary>
+        <p>
+          {!r ? "This route is an estimate: the shortest path between the airports with a typical climb and descent. We have no recorded flight between them."
+            : r.borrowed ? `This route is an estimate. We have no recorded flight between these airports, so it follows a real one from ${r.borrowed.from} to ${r.borrowed.to} on ${longDate(r.date)}, adjusted at both ends.`
+              : r.flights === 1 ? `This route is a real flight recorded on ${longDate(r.date)}, the only one we have between these airports.`
+                : `This route is a real flight from ${longDate(r.date)}, the most typical of the ${r.flights} we have on record.`}{" "}
+          {r && r.gapMin > 0 && `No receiver heard the aircraft for about ${elapsed(r.gapMin * 60)}, so that part is drawn straight. `}
+          Airlines route around weather and traffic, so yours may go another way.
+        </p>
+        {r && (
+          <p>
+            Flight paths: <Out href="https://www.adsb.lol/">adsb.lol</Out>, partly through{" "}
+            <Out href="https://source.coop/root-geospatial/flight-tracks">AeroWhere by Root Geospatial</Out>,{" "}
+            <Out href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</Out>.
+          </p>
+        )}
+      </details>
+      <details>
+        <summary>What is real in the window views</summary>
+        <p>
+          Real: the shape of the ground, its colors from satellite images, the place, size and height of tall buildings, and the position of the sun.
+        </p>
+        <p>
+          Drawn by the app: building colors and windows, the towers and cables of bridges from their published sizes, small ground details,
+          the pattern of city lights, and the shapes of clouds. The amount of cloud is an average for the month, not a forecast.
+        </p>
+      </details>
+      <details>
+        <summary>Picture and cloud sources</summary>
+        <p>
+          Satellite colors: contains modified Copernicus Sentinel data 2019 to 2021, partly processed by{" "}
+          <Out href="https://registry.opendata.aws/sentinel-s2-l2a-mosaic-120/">Sentinel Hub</Out>,{" "}
+          <Out href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</Out>, and{" "}
+          <Out href="https://registry.opendata.aws/sentinel-2-l2a-cogs/">Element 84</Out>.
+        </p>
+        <p>
+          Buildings and bridges: <Out href="https://docs.overturemaps.org/attribution/">© OpenStreetMap contributors, Overture Maps Foundation</Out>,{" "}
+          <Out href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</Out>.
+        </p>
+        <p>
+          Typical clouds: contains modified Copernicus Climate Change Service information 2013 to 2022, from{" "}
+          <Out href="https://doi.org/10.24381/cds.adbb2d47">ERA5</Out>.
+        </p>
+      </details>
+    </div>
   );
 }
 
-function VerdictLine({ rec }: { rec: Recommendation }) {
-  if (!rec.side) {
-    return (
-      <>
-        <h1 id="verdict" tabIndex={-1} className="display text-[38px] outline-none">Either side works</h1>
-        <p className="mt-2 text-muted">{rec.sparse ? "There is little to see from this flight." : "Neither side has a meaningful advantage."}</p>
-      </>
-    );
-  }
+function VerdictLine({ rec, reasons }: { rec: Recommendation; reasons: string[] }) {
   const left = rec.side === "left";
   return (
     <>
-      <h1 id="verdict" tabIndex={-1} className="display text-[38px] outline-none">Sit on the <span className={left ? "text-port" : "text-stbd"}>{rec.side}</span></h1>
+      <h1 id="verdict" tabIndex={-1} className="display text-[38px] outline-none">
+        {rec.side ? <>Sit on the <span className={left ? "text-port" : "text-stbd"}>{rec.side}</span></> : "Either side works"}
+      </h1>
       <p className="mt-2 text-muted">
-        {rec.verdict === "clear" ? "A clear advantage." : "A slight advantage."}{" "}
-        {left ? "That is seat A." : "That is usually seat F on single-aisle jets, or J, K or L on wider ones."}
+        {rec.side ? <>{rec.verdict === "clear" ? "A clear advantage." : "A slight advantage."}{" "}
+          {left ? "That is seat A." : "That is usually seat F on single-aisle jets, or J, K or L on wider ones."}</>
+          : rec.sparse ? "There is little to see from this flight." : "Neither side has a meaningful advantage."}
       </p>
+      {reasons.length > 0 && (
+        <details className="mt-3">
+          <summary>{rec.side ? `Why the ${rec.side}` : "Why"}</summary>
+          <ul className="grid gap-2">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+        </details>
+      )}
     </>
   );
 }

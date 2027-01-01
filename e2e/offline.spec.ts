@@ -19,8 +19,9 @@ test("a saved flight opens without a connection, and can be removed", async ({ p
   await page.goto("/");
   await page.getByRole("button", { name: /^SEA to PDX.*sit on the left/ }).click();
   await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
-  await expect(page.getByText("This route is a real flight")).toBeVisible();
+  await expect(page.getByText(/Route of a real flight, /).first()).toBeVisible();
   await expect(picture).toHaveAttribute("data-drawn", "true", { timeout: 30_000 });
+  await page.getByRole("button", { name: /min Mount Rainier/ }).click();
   const photo = page.getByRole("img", { name: "Mount Rainier", exact: true });
   await photo.scrollIntoViewIfNeeded();
   await expect.poll(() => photo.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(200);

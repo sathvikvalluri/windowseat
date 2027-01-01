@@ -1,5 +1,5 @@
 import { TILE_HOST } from "../tiles";
-import type { LatLon, TerrainGrid } from "@/engine";
+import { type LatLon, type TerrainGrid, clamp, toDeg } from "@/engine";
 import { type ReadPixels, TileStore, mapX, mapY, tilesNear } from "./tiles";
 
 const SIZE = 256;
@@ -38,53 +38,77 @@ export function withoutSpikes(h: Float32Array, size: number): Float32Array {
 
 /**
  * Finer elevation for drawing the window views, fetched as needed from the same public tiles the map uses:
- * about 200 m near the aircraft and 400 m farther out. Falls back to the bundled grid while loading or offline.
+ * about 50 m below a low aircraft, 100 and 200 m around it and 400 m farther out. Falls back to the bundled grid while loading or offline.
  * The recommendation never depends on it.
  */
 export class DetailTerrain {
   private readonly levels: TileStore<Float32Array>[];
 
-  constructor(private readonly base: TerrainGrid, read: ReadPixels, changed: () => void) {
+  constructor(private readonly base: TerrainGrid, read: ReadPixels, changed: (zoom: number, x: number, y: number) => void) {
     const level = (zoom: number, max: number) => new TileStore(zoom, max, async (x, y) => {
       const data = await read(`${TILE_HOST}/${zoom}/${x}/${y}.png`);
       const out = new Float32Array(SIZE * SIZE);
       for (let i = 0; i < out.length; i++) out[i] = Math.max(0, data[i * 4] * 256 + data[i * 4 + 1] + data[i * 4 + 2] / 256 - 32768);
       return withoutSpikes(out, SIZE);
     }, changed);
-    this.levels = [level(9, 60), level(8, 90)];
+    this.levels = [level(11, 40), level(10, 60), level(9, 60), level(8, 90)];
   }
 
   isWater(lat: number, lon: number) {
     return this.base.isWater(lat, lon);
   }
 
-  /** Longitude must already be within [-180, 180]. This runs hundreds of thousands of times per drawn view. */
   elevation(lat: number, lon: number): number {
-    const mx = mapX(lon);
-    const my = mapY(lat);
-    for (const level of this.levels) {
-      const n = 2 ** level.zoom;
-      const tx = Math.min(n - 1, Math.floor(mx * n));
-      const ty = Math.min(n - 1, Math.floor(my * n));
-      const tile = level.get(tx, ty);
-      if (!tile) continue;
-      const px = Math.min(SIZE - 1.001, Math.max(0, (mx * n - tx) * SIZE - 0.5));
-      const py = Math.min(SIZE - 1.001, Math.max(0, (my * n - ty) * SIZE - 0.5));
-      const c = Math.floor(px);
-      const r = Math.floor(py);
-      const fx = px - c;
-      const fy = py - r;
-      const i = r * SIZE + c;
-      return (tile[i] * (1 - fx) + tile[i + 1] * fx) * (1 - fy) + (tile[i + SIZE] * (1 - fx) + tile[i + SIZE + 1] * fx) * fy;
+    this.row(this.one, mapX(lon), 0, 1, mapY(lat));
+    return this.one[0];
+  }
+  private readonly one = new Float64Array(1);
+
+  /**
+   * Heights in meters for a row of places on the web map, given as shares of its width and height: `n` of them from `x`,
+   * `step` apart. `coarse` skips tiles that are finer than needed. This runs for millions of points, so it works along a
+   * tile for as long as it lasts.
+   */
+  row(out: Float32Array | Float64Array, x: number, step: number, n: number, y: number, coarse = 0) {
+    const my = clamp(y, 0, 1);
+    const lat = toDeg(Math.atan(Math.sinh(Math.PI * (1 - 2 * my))));
+    const known = this.levels.slice(Math.min(coarse, this.levels.length - 1)).map(({ zoom }, i, { length }) => {
+      const level = this.levels[this.levels.length - length + i];
+      const count = 2 ** zoom;
+      const ty = Math.min(count - 1, Math.floor(my * count));
+      const py = Math.min(SIZE - 1.001, Math.max(0, (my * count - ty) * SIZE - 0.5));
+      return { level, count, ty, r: Math.floor(py) * SIZE, fy: py - Math.floor(py), tx: -1, tile: null as Float32Array | null };
+    });
+    for (let j = 0; j < n; j++) {
+      let mx = x + j * step;
+      mx -= Math.floor(mx);
+      let h = NaN;
+      for (const q of known) {
+        const at = mx * q.count;
+        const tx = Math.floor(at);
+        if (tx !== q.tx) { q.tx = tx; q.tile = q.level.get(tx, q.ty) ?? null; }
+        const { tile } = q;
+        if (!tile) continue;
+        let px = (at - tx) * SIZE - 0.5;
+        px = px < 0 ? 0 : px > SIZE - 1.001 ? SIZE - 1.001 : px;
+        const c = Math.floor(px);
+        const fx = px - c;
+        const i = q.r + c;
+        const top = tile[i] + (tile[i + 1] - tile[i]) * fx;
+        h = top + (tile[i + SIZE] + (tile[i + SIZE + 1] - tile[i + SIZE]) * fx - top) * q.fy;
+        break;
+      }
+      out[j] = Number.isNaN(h) ? this.base.elevation(lat, mx * 360 - 180) : h;
     }
-    return this.base.elevation(lat, lon);
   }
 
-  /** Load what is in reach of a place. While the flight plays, the finest level is skipped to save data. */
-  async request(at: LatLon, still: boolean): Promise<void> {
+  /** Load what is in reach of a place. The finest tiles only matter when flying low. */
+  async request(at: LatLon & { altM: number }): Promise<void> {
     if (Math.abs(at.lat) > 82) return;
-    const jobs = tilesNear(at, 170, 8).map(([x, y]) => this.levels[1].want(x, y));
-    if (still) jobs.push(...tilesNear(at, 55, 9).map(([x, y]) => this.levels[0].want(x, y)));
-    await Promise.all(jobs);
+    const low = at.altM - this.elevation(at.lat, at.lon) < 7000;
+    const reach = [low ? 11 : 0, 30, 58, 170];
+    // The widest view first.
+    await Promise.all(this.levels.flatMap((level, i) => (reach[i] ? [{ level, km: reach[i] }] : [])).reverse()
+      .flatMap(({ level, km }) => tilesNear(at, km, level.zoom).map(([x, y]) => level.want(x, y))));
   }
 }

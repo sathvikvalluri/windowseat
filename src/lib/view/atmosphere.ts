@@ -32,9 +32,9 @@ export class Atmosphere {
   readonly sky: RGB;
   /** Brightness setting: eyes and cameras open up as it gets dark. */
   readonly exposure: number;
-  private readonly source: RGB;
-  private readonly glow: RGB;
-  private readonly fill: RGB;
+  readonly source: RGB;
+  readonly glow: RGB;
+  readonly fill: RGB;
 
   constructor(readonly altKm: number, readonly sunElevationDeg: number) {
     // From high up the sun stays in view for longer.

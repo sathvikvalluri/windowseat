@@ -74,7 +74,7 @@ describe("flight numbers", () => {
 
 describe("recorded routes", () => {
   const by = new Map(airports.map((a) => [a.iata, a]));
-  it("start and end near the right airports, for every pair", () => {
+  it("start and end near the right airports, for every pair", { timeout: 60_000 }, () => {
     const { from } = readData("tracks/index.json") as { from: string[] };
     let pairs = 0;
     for (const a of from) {

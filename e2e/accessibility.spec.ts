@@ -23,6 +23,12 @@ for (const scheme of ["light", "dark"] as const) {
     await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "What you will pass" })).toBeVisible();
     await audit(page);
+    for (const tab of ["Options", "Route and sources"]) {
+      await page.getByRole("tab", { name: tab }).click();
+      await audit(page);
+    }
+    await page.getByRole("button", { name: "Left window", exact: true }).click();
+    await audit(page);
   });
 }
 
@@ -55,7 +61,9 @@ test("a flight can be searched, read and scrubbed with the keyboard alone", asyn
   await skip.focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Play" })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Previous sight/ })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeFocused();
   await reach("Position in flight", "slider");
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");

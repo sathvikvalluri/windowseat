@@ -55,7 +55,7 @@ export function mapStyle(theme: Theme): StyleSpecification {
       dem, "dem-3d": dem, land: geo("land"), lakes: geo("lakes"), rivers: geo("rivers"),
       borders: geo("borders"), places: geo("places"),
       route: { type: "geojson", data: empty }, view: { type: "geojson", data: empty },
-      landmarks: { type: "geojson", data: empty }, plane: { type: "geojson", data: empty },
+      landmarks: { type: "geojson", data: empty },
     },
     layers: [
       { id: "ocean", type: "background", paint: { "background-color": c.ocean } },
@@ -117,39 +117,18 @@ export function mapStyle(theme: Theme): StyleSpecification {
         },
         paint: { "text-color": c.text, "text-halo-color": c.halo, "text-halo-width": 1.6 },
       },
-      {
-        id: "plane", type: "symbol", source: "plane",
-        layout: {
-          "icon-image": "plane", "icon-size": 0.5, "icon-rotate": ["get", "heading"],
-          "icon-rotation-alignment": "map", "icon-allow-overlap": true, "icon-ignore-placement": true,
-        },
-      },
     ],
   };
 }
 
-/** Top-down aircraft with port and starboard wingtip lights, drawn once per theme. */
-export function planeImage(theme: Theme): ImageData {
+/** Top-down aircraft with port and starboard wingtip lights. */
+export function planeElement(theme: Theme): HTMLElement {
   const c = PALETTE[theme];
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const g = canvas.getContext("2d")!;
-  g.translate(size / 2, size / 2);
-  const body = new Path2D(
-    "M0-56C5-56 7-46 7-36V-14L54 16V25L7 11V34L22 46V53L0 47L-22 53V46L-7 34V11L-54 25V16L-7-14V-36C-7-46-5-56 0-56Z",
-  );
-  g.strokeStyle = c.halo;
-  g.lineWidth = 7;
-  g.lineJoin = "round";
-  g.stroke(body);
-  g.fillStyle = c.plane;
-  g.fill(body);
-  for (const [x, color] of [[-52, c.port], [52, c.stbd]] as const) {
-    g.fillStyle = color;
-    g.beginPath();
-    g.arc(x, 20, 7, 0, Math.PI * 2);
-    g.fill();
-  }
-  return g.getImageData(0, 0, size, size);
+  const box = document.createElement("div");
+  box.className = "map-plane";
+  box.innerHTML = `<svg width="64" height="64" viewBox="-64 -64 128 128" aria-hidden="true">
+    <path d="M0-56C5-56 7-46 7-36V-14L54 16V25L7 11V34L22 46V53L0 47L-22 53V46L-7 34V11L-54 25V16L-7-14V-36C-7-46-5-56 0-56Z"
+      fill="${c.plane}" stroke="${c.halo}" stroke-width="7" stroke-linejoin="round" paint-order="stroke"/>
+    <circle cx="-52" cy="20" r="7" fill="${c.port}"/><circle cx="52" cy="20" r="7" fill="${c.stbd}"/></svg>`;
+  return box;
 }

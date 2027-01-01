@@ -1,9 +1,11 @@
 "use client";
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type Recommendation, type Sighting, type Trajectory, type TrajectorySample, horizonDipDeg, sunPosition,
 } from "@/engine";
 import { type Units, altitude, distance, elapsed } from "@/lib/format";
+import { type Player, SPEEDS, type Speed } from "@/lib/player";
+import { Icon } from "./Icons";
 
 interface Props {
   trajectory: Trajectory;
@@ -15,9 +17,11 @@ interface Props {
   place: string;
   onSeek: (t: number) => void;
   onPlay: () => void;
+  /** Everything worth seeing, in order of time. */
+  sights: Sighting[];
+  player: Player;
 }
 
-const LANE = 46;
 
 /** Labels that fit in one lane without touching, most valuable first. */
 function fitLabels(items: Sighting[], duration: number, width: number): Set<number> {
@@ -39,9 +43,12 @@ function fitLabels(items: Sighting[], duration: number, width: number): Set<numb
  * center line and the right side is below it, as seen from overhead.
  */
 export function FlightStrip(props: Props) {
-  const { trajectory: tr, rec, state, departureMs, playing, units, place, onSeek, onPlay } = props;
+  const { trajectory: tr, rec, state, departureMs, playing, units, place, onSeek, onPlay, sights, player } = props;
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const [speed, setSpeed] = useState<Speed>(player.speed);
+  const LANE = width < 480 ? 26 : 46;
+  const marker = useRef<SVGGElement>(null);
   // Measure before the first paint, so the lanes never draw at a guessed width.
   useLayoutEffect(() => {
     if (!box.current) return;
@@ -50,6 +57,13 @@ export function FlightStrip(props: Props) {
     ro.observe(box.current);
     return () => ro.disconnect();
   }, []);
+
+  // The marker moves with every frame, the rest of the strip a few times a second.
+  useEffect(() => {
+    const move = () => marker.current?.setAttribute("transform", `translate(${(player.t / tr.durationS) * width} 0)`);
+    move();
+    return player.listen(move);
+  }, [player, tr, width]);
 
   const light = useMemo(() => {
     const stops = Array.from({ length: 41 }, (_, i) => {
@@ -63,10 +77,10 @@ export function FlightStrip(props: Props) {
 
   const lane = (side: "left" | "right") => {
     const items = (rec?.[side].sightings ?? []).slice(0, 26);
-    const labeled = fitLabels(items, tr.durationS, width);
+    const labeled = LANE > 30 ? fitLabels(items, tr.durationS, width) : new Set<number>();
     return items.map((s) => {
       const x = (s.window.bestS / tr.durationS) * width;
-      const h = 5 + Math.min(1, s.value / 0.6) * 17;
+      const h = 5 + Math.min(1, s.value / 0.6) * (LANE > 30 ? 17 : 14);
       const color = side === "left" ? "var(--port)" : "var(--stbd)";
       const y = side === "left" ? LANE - h : LANE;
       const w = s.landmark.name.length * 6.9 + 14;
@@ -84,7 +98,14 @@ export function FlightStrip(props: Props) {
     });
   };
 
-  const x = (state.t / tr.durationS) * width;
+  const before = [...sights].reverse().find((s) => s.window.bestS < state.t - 20);
+  const after = sights.find((s) => s.window.bestS > state.t + 20);
+  const jump = (to: Sighting | undefined, label: string, icon: "back" | "next") => (
+    <button className="round-button" disabled={!to} onClick={() => to && onSeek(to.window.bestS)}
+      aria-label={to ? `${label}: ${to.landmark.name}` : label} title={to ? `${label}: ${to.landmark.name}` : label}>
+      <Icon name={icon} size={16} />
+    </button>
+  );
   const readings = [
     ["Elapsed", elapsed(state.t)],
     ["Altitude", altitude(state.altM, units)],
@@ -94,10 +115,18 @@ export function FlightStrip(props: Props) {
   ];
 
   return (
-    <section id="timeline" tabIndex={-1} aria-label="Flight timeline" className="border-t border-line bg-panel px-4 pb-3 pt-3">
-      <div className="mb-2 flex items-center gap-4 overflow-x-auto">
-        <button className="map-button w-[72px] shrink-0" onClick={onPlay}>{playing ? "Pause" : "Play"}</button>
-        <dl className="flex gap-5 whitespace-nowrap">
+    <section id="timeline" tabIndex={-1} aria-label="Flight timeline" className="player">
+      <div className="player-controls">
+        {jump(before, "Previous sight", "back")}
+        <button className="play-button" onClick={onPlay} aria-label={playing ? "Pause" : "Play"}><Icon name={playing ? "pause" : "play"} size={26} /></button>
+        {jump(after, "Next sight", "next")}
+        <label className="player-speed">
+          <span className="sr-only">Playback speed</span>
+          <select value={speed} onChange={(e) => { const v = e.target.value as Speed; player.setSpeed(v); setSpeed(v); }}>
+            {SPEEDS.map((v) => <option key={v.id} value={v.id}>{v.label} ({v.rate}×)</option>)}
+          </select>
+        </label>
+        <dl className="player-readings" tabIndex={0} aria-label="Flight details">
           {readings.map(([k, v]) => (
             <div key={k} className="flex items-baseline gap-1.5">
               <dt className="text-[13px] text-muted">{k}</dt>
@@ -116,9 +145,11 @@ export function FlightStrip(props: Props) {
             <line x1={0} x2={width} y1={LANE} y2={LANE} stroke="var(--muted)" />
             {lane("left")}
             {lane("right")}
-            <line x1={x} x2={x} y1={0} y2={LANE * 2} stroke="var(--ink)" />
+            <g ref={marker}>
+            <line y1={0} y2={LANE * 2} stroke="var(--ink)" />
             <path d="M13 0C13-2 9-3 5-3H1L-6-14H-9L-5-3H-9L-12-7H-14L-12 0L-14 7H-12L-9 3H-5L-9 14H-6L1 3H5C9 3 13 2 13 0Z"
-              transform={`translate(${x} ${LANE})`} fill="var(--ink)" stroke="var(--panel)" strokeWidth={1.5} />
+              transform={`translate(0 ${LANE})`} fill="var(--ink)" stroke="var(--panel)" strokeWidth={1.5} />
+            </g>
           </svg>
           <input
             type="range" className="scrub" min={0} max={Math.floor(tr.durationS)} step={30} value={Math.round(state.t)}

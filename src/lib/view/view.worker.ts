@@ -1,109 +1,134 @@
-import type { Airport, Landmark, Side, TrajectorySample } from "@/engine";
-import { loadClouds, loadLandmarks, loadSatelliteIndex, loadTerrain } from "../client-data";
-import { type Ground, renderView } from "./render";
-import { Satellite } from "./satellite";
+import { type Airport, type Side, type TrajectorySample, clamp } from "@/engine";
+import { loadBuildingIndex, loadClouds, loadLandmarks, loadSatelliteIndex, loadTerrain } from "../client-data";
+import { loadBoxes } from "./buildings";
+import { type Camera, windowCamera } from "./camera";
+import { ViewRenderer } from "./gl";
+import { loadImage, readPixels } from "./images";
 import { DetailTerrain } from "./terrain-tiles";
 
 /** Draws the window views away from the page, so a slow picture never holds up the interface. */
-export interface ViewRequest {
-  side: Side;
-  state: TrajectorySample;
-  epochMs: number;
+export interface SceneRequest {
+  kind: "scene";
   /** Month of the typical cloud to draw, or null for clear skies. */
   cloudMonth: number | null;
   airports: [Airport, Airport];
-  /** The flight is moving, so speed matters more than detail. */
-  playing: boolean;
 }
-export interface ViewResponse {
+export type ViewId = Side | "large";
+export interface ViewWanted {
+  id: ViewId;
   side: Side;
+  /** Degrees turned from straight out, positive to the right. */
+  turn: number;
+  /** In screen pixels. */
   width: number;
   height: number;
-  data: Uint8ClampedArray<ArrayBuffer>;
 }
-/** Sent once at the start: scripts this worker runs on, for saving a flight offline. */
-export interface ViewFiles { files: string[] }
-
-const QUICK = 200;
-const FULL = 432;
-
-async function readPixels(url: string): Promise<Uint8ClampedArray> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Could not load ${url} (${res.status})`);
-  const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-  const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d", { willReadFrequently: true })!;
-  ctx.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+export interface FrameRequest {
+  kind: "frame";
+  frame: number;
+  state: TrajectorySample;
+  epochMs: number;
+  /** More frames follow, so speed matters more than detail. */
+  moving: boolean;
+  views: ViewWanted[];
 }
+export interface Picture { id: ViewId; bitmap: ImageBitmap; camera: Camera; aspect: number }
+export type ViewResponse =
+  | { kind: "pictures"; frame: number; state: TrajectorySample; pictures: Picture[] }
+  /** Scripts this worker runs on, sent once, for saving a flight offline. */
+  | { kind: "files"; files: string[] }
+  | { kind: "failed"; lost: boolean };
 
-self.postMessage({ files: [self.location.href, ...performance.getEntriesByType("resource").map((e) => e.name)] } satisfies ViewFiles);
+const post = (m: ViewResponse, transfer: Transferable[] = []) => self.postMessage(m, { transfer });
+post({ kind: "files", files: [self.location.href, ...performance.getEntriesByType("resource").map((e) => e.name)] });
 
-let terrain: DetailTerrain | null = null;
-let satellite: Satellite | null = null;
-let cities: Landmark[] = [];
-const latest = new Map<Side, ViewRequest>();
-/** What to draw next for each side, and how wide. */
-const waiting = new Map<Side, number>();
-let timer: ReturnType<typeof setTimeout> | undefined;
-/** How long to rest before the next picture. */
-let rest = 0;
-let settle: ReturnType<typeof setTimeout> | undefined;
-
-/** New ground has loaded. Wait a moment for its neighbors, then draw again. */
-function groundChanged() {
-  clearTimeout(settle);
-  settle = setTimeout(() => {
-    for (const [side, r] of latest) if (!waiting.has(side)) waiting.set(side, r.playing ? QUICK : FULL);
-    next();
-  }, 200);
+/** Time to draw one frame in while the flight moves. Pictures get smaller until they fit. */
+const BUDGET_MS = 12;
+const canvas = new OffscreenCanvas(1, 1);
+let renderer: ViewRenderer | null = null;
+try {
+  renderer = new ViewRenderer(canvas, () => later(60));
+  canvas.addEventListener("webglcontextlost", () => post({ kind: "failed", lost: true }));
+} catch {
+  post({ kind: "failed", lost: false });
 }
 
-/** The first picture waits for real ground, but not for long. After that, pictures sharpen as more loads. */
+let scene: SceneRequest | null = null;
+let clouds: Awaited<ReturnType<typeof loadClouds>> | null = null;
+let latest: FrameRequest | null = null;
+let fresh = false;
 let ready = false;
-const start = () => { ready = true; next(); };
-const loadedTerrain = loadTerrain().then((grid) => { terrain = new DetailTerrain(grid, readPixels, groundChanged); void fetchGround(); }, () => {});
-const loadedColors = loadSatelliteIndex().then((index) => { satellite = new Satellite(index, readPixels, groundChanged); return fetchGround(); }, () => {});
-void loadedTerrain.then(() => Promise.race([loadedColors, new Promise((done) => setTimeout(done, 2500))])).then(start);
-loadLandmarks().then((all) => { cities = all.filter((l) => l.category === "city"); }, () => {});
+let scale = 0.7;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let due = Infinity;
 
-const ground: Ground = {
-  elevation: (lat, lon) => terrain?.elevation(lat, lon) ?? 0,
-  isWater: (lat, lon) => terrain?.isWater(lat, lon) ?? true,
-  color: (lat, lon, pixelKm, out) => satellite?.color(lat, lon, pixelKm, out) ?? false,
-};
-
-async function fetchGround(): Promise<void> {
-  const r = latest.values().next().value; // both sides are drawn from the same place
-  if (!r) return;
-  void terrain?.request(r.state, !r.playing);
-  await Promise.all([satellite?.request(r.state), satellite?.airports(r.airports)]);
+/** Draw again after a while, unless that is already to happen sooner. */
+function later(ms: number) {
+  const at = performance.now() + ms;
+  if (at >= due) return;
+  clearTimeout(timer);
+  due = at;
+  timer = setTimeout(() => { due = Infinity; draw(); }, ms);
 }
 
-/** One picture per turn, so newer requests are read in between and older ones are never drawn. */
-function next() {
-  if (!ready || timer !== undefined || !waiting.size) return;
-  timer = setTimeout(async () => {
-    timer = undefined;
-    // Quick pictures first, so both windows show something before either gets its detail.
-    const [side, width] = [...waiting].sort((a, b) => a[1] - b[1])[0];
-    waiting.delete(side);
-    const r = latest.get(side)!;
-    const clouds = r.cloudMonth === null ? null : await loadClouds(r.cloudMonth).catch(() => null);
-    const { state, epochMs, airports: [from, to] } = latest.get(side)!;
-    const started = performance.now();
-    const view = renderView({ side, ...state, epochMs, clouds, cities, shapesLat: (from.lat + to.lat) / 2 }, ground, width);
-    self.postMessage({ side, ...view } satisfies ViewResponse, { transfer: [view.data.buffer] });
-    // While the flight plays, leave time for the map on devices with few processors.
-    rest = r.playing ? Math.min(400, performance.now() - started) : 0;
-    if (width < FULL && !r.playing && latest.get(side) === r) waiting.set(side, FULL);
-    next();
-  }, rest);
+function draw() {
+  if (!renderer || !ready || !latest || !scene) return;
+  const r = latest;
+  const first = fresh;
+  fresh = false;
+  const [from, to] = scene.airports;
+  const started = performance.now();
+  // A picture that stays gets every pixel, right after a quick one that shows it has been asked for.
+  const size = r.moving || first ? scale : 1;
+  renderer.prepare(r.state, [from, to]);
+  let fading = false;
+  const pictures = r.views.map((v): Picture => {
+    const width = Math.max(16, Math.round(v.width * size));
+    const height = Math.max(16, Math.round(v.height * size));
+    if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+    const camera = windowCamera(v.side, r.state.headingDeg, v.id === "large");
+    camera.yaw += v.turn;
+    fading = renderer!.draw({
+      state: r.state, camera, epochMs: r.epochMs, clouds, shapesLat: (from.lat + to.lat) / 2, width, height, playing: r.moving,
+    }) || fading;
+    renderer!.finish();
+    return { id: v.id, bitmap: canvas.transferToImageBitmap(), camera, aspect: width / height };
+  });
+  const ms = performance.now() - started;
+  if (size < 1 || ms < BUDGET_MS) scale = clamp(Math.round(scale * clamp(Math.sqrt(BUDGET_MS / ms), 0.6, 1.1) * 20) / 20, 0.3, 1);
+  post({ kind: "pictures", frame: r.frame, state: r.state, pictures }, pictures.map((p) => p.bitmap));
+  if (r.moving) return; // the next request is on its way
+  if (size < 1) later(80);
+  else if (fading) later(ms > 150 ? 400 : 16);
 }
 
-self.onmessage = (e: MessageEvent<ViewRequest>) => {
-  latest.set(e.data.side, e.data);
-  waiting.set(e.data.side, QUICK);
-  void fetchGround();
-  next();
+async function setScene(s: SceneRequest) {
+  scene = s;
+  const month = s.cloudMonth;
+  const loaded = month === null ? null : await loadClouds(month).catch(() => null);
+  if (scene !== s) return;
+  clouds = loaded;
+  later(0);
+}
+
+if (renderer) {
+  const view = renderer;
+  const colors = loadSatelliteIndex().then((index) => view.setSatellite(index, loadImage), () => {});
+  loadLandmarks().then((all) => { view.setCities(all.filter((l) => l.category === "city")); later(60); }, () => {});
+  loadBuildingIndex().then((cells) => { view.setBuildings(cells, loadBoxes); later(0); }, () => {});
+  loadTerrain().then(async (grid) => {
+    view.setTerrain(new DetailTerrain(grid, readPixels, (z, x, y) => { view.heightLoaded(z, x, y); later(120); }));
+    await colors;
+    ready = true;
+    later(0);
+  }, () => {});
+}
+
+self.onmessage = (e: MessageEvent<SceneRequest | FrameRequest>) => {
+  if (e.data.kind === "scene") { void setScene(e.data); return; }
+  latest = e.data;
+  fresh = true;
+  clearTimeout(timer);
+  due = Infinity;
+  later(0);
 };

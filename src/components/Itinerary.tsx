@@ -49,33 +49,39 @@ interface Props {
 
 export function Itinerary({ rec, units, currentS, photos, onSeek }: Props) {
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
   const items = useMemo(() => mergeSightings(rec, all ? 80 : 14), [rec, all]);
   if (!items.length) return null;
   return (
     <section aria-labelledby="itinerary">
       <h2 id="itinerary" className="mb-1 text-[17px] font-semibold">What you will pass</h2>
-      <p className="mb-2 text-[13px] text-muted">Times are after take-off. Select one to move the plane there.</p>
+      <p className="mb-2 text-[13px] text-muted">Times are after take-off. Select one to go there and read more.</p>
       <ol>
         {items.map((s) => {
           const live = currentS >= s.window.startS && currentS <= s.window.endS;
           const note = conditions(s);
           const photo = photos[s.landmark.id];
+          const shown = open === s.landmark.id;
           return (
             <li key={s.landmark.id} className="border-t border-line">
-              <button
-                className={`grid w-full grid-cols-[74px_1fr_auto] gap-x-3 px-1 py-2.5 text-left hover:bg-bg ${live ? "bg-bg" : ""}`}
-                aria-current={live ? "true" : undefined}
-                onClick={() => onSeek(s.window.bestS)}
-              >
-                <span className="font-mono text-[12.5px] leading-[23px] text-muted">{elapsed(s.window.bestS).replace(/(h \d+) min/, "$1")}</span>
-                <span className="font-semibold">{s.landmark.name}</span>
-                <span className={`font-semibold ${s.both ? "" : s.side === "left" ? "text-port" : "text-stbd"}`}>{sideLabel(s)}</span>
-                <span className="col-span-2 col-start-2 text-[14px] text-muted">
-                  {s.landmark.description} {distance(s.window.distanceKm, units)} away, in view for about{" "}
-                  {elapsed(Math.max(60, s.window.endS - s.window.startS))}.{note && ` ${note}.`}
+              <button className={`sight ${live ? "bg-bg" : ""}`} aria-current={live ? "true" : undefined} aria-expanded={shown}
+                onClick={() => { setOpen(shown ? null : s.landmark.id); if (!shown) onSeek(s.window.bestS); }}>
+                <span className="font-mono text-[12.5px] text-muted">{elapsed(s.window.bestS).replace(/(h \d+) min/, "$1")}</span>
+                <span>
+                  <span className="font-semibold">{s.landmark.name}</span>
+                  <span className="block text-[13px] text-muted">{distance(s.window.distanceKm, units)} away</span>
                 </span>
+                <span className={`font-semibold ${s.both ? "" : s.side === "left" ? "text-port" : "text-stbd"}`}>{sideLabel(s)}</span>
+                <svg className="sight-arrow" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden><path d="M2 4l4 4 4-4" /></svg>
               </button>
-              {photo && <PhotoFigure photo={photo} name={s.landmark.name} />}
+              {shown && (
+                <div className="sight-more">
+                  <p>
+                    {s.landmark.description} In view for about {elapsed(Math.max(60, s.window.endS - s.window.startS))}.{note && ` ${note}.`}
+                  </p>
+                  {photo && <PhotoFigure photo={photo} name={s.landmark.name} />}
+                </div>
+              )}
             </li>
           );
         })}
@@ -89,7 +95,7 @@ export function Itinerary({ rec, units, currentS, photos, onSeek }: Props) {
 function PhotoFigure({ photo, name }: { photo: Photo; name: string }) {
   const [file, creator, license, licenseUrl, source] = photo;
   return (
-    <figure className="mb-3 ml-[86px] mr-1">
+    <figure className="mt-2">
       {/* Already sized and compressed by the pipeline, so no image service is needed. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img src={dataUrl(`photos/${file}`)} alt={name} loading="lazy" className="aspect-[3/2] w-full rounded-md bg-bg object-cover" />

@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   type Airport, type Sighting, type Trajectory, type TrajectorySample, destination, norm180,
 } from "@/engine";
-import { type Theme, mapStyle, planeImage } from "@/lib/map-style";
+import { type Theme, mapStyle, planeElement } from "@/lib/map-style";
+import type { Player } from "@/lib/player";
 import { PolarInset, nearPole } from "./PolarInset";
 import { loadTerrainTile } from "@/lib/tiles";
 
@@ -22,6 +23,10 @@ interface Props {
   from: Airport | null;
   to: Airport | null;
   state: TrajectorySample | null;
+  /** Moves the plane on every frame. */
+  player: Player | null;
+  /** Hidden behind a window, so it can rest. */
+  covered: boolean;
   sightings: MapSighting[];
   onPick: (s: MapSighting) => void;
 }
@@ -55,7 +60,7 @@ const webgl = () => {
   }
 };
 
-export default function MapView({ theme, trajectory, from, to, state, sightings, onPick }: Props) {
+export default function MapView({ theme, trajectory, from, to, state, player, covered, sightings, onPick }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const [ready, setReady] = useState(0);
@@ -77,7 +82,6 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
     });
     mapRef.current = map;
     map.on("style.load", () => {
-      if (!map.hasImage("plane")) map.addImage("plane", planeImage(latest.current.theme), { pixelRatio: 1 });
       setReady((n) => n + 1);
     });
     map.on("click", "landmarks", (e) => {
@@ -117,9 +121,9 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
   }, [ready, trajectory]);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || covered) return;
     if (!trajectory || !state) {
-      for (const id of ["route", "view", "plane"]) setData(id, []);
+      for (const id of ["route", "view"]) setData(id, []);
       return;
     }
     const line = (points: Position[], flown: boolean): Feature[] =>
@@ -128,11 +132,25 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
     const next = trajectory.samples.filter((s) => s.t > state.t);
     setData("route", [...line(unwrap([state, ...next]), false), ...line(unwrap([...past, state]), true)]);
     setData("view", [viewWedge(state, "left"), viewWedge(state, "right")]);
-    setData("plane", [{
-      type: "Feature", properties: { heading: state.headingDeg },
-      geometry: { type: "Point", coordinates: [state.lon, state.lat] },
-    }]);
-  }, [ready, trajectory, state]);
+  }, [ready, trajectory, state, covered]);
+
+  // The plane, and the map under it while following, move with the screen and not with React.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !player || !trajectory || covered) return;
+    const marker = new maplibregl.Marker({ element: planeElement(theme), rotationAlignment: "map", pitchAlignment: "map" });
+    let added = false;
+    const move = () => {
+      const s = player.state;
+      if (!s) return;
+      marker.setLngLat([s.lon, s.lat]).setRotation(s.headingDeg);
+      if (!added) { marker.addTo(map); added = true; }
+      if (follow) map.jumpTo({ center: [s.lon, s.lat], bearing: s.headingDeg });
+    };
+    move();
+    const stop = player.listen(move);
+    return () => { stop(); marker.remove(); };
+  }, [player, trajectory, follow, covered, theme, supported]);
 
   useEffect(() => {
     if (!ready) return;
@@ -142,12 +160,6 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
       geometry: { type: "Point", coordinates: [s.window.point.lon, s.window.point.lat] },
     })));
   }, [ready, sightings]);
-
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !follow || !state) return;
-    map.jumpTo({ center: [state.lon, state.lat], bearing: state.headingDeg });
-  }, [follow, state]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -178,7 +190,7 @@ export default function MapView({ theme, trajectory, from, to, state, sightings,
       <div ref={box} className="h-full w-full" role="region"
         aria-label={from && to ? `Map of the estimated route from ${from.city} to ${to.city}` : "World map"} />
       {trajectory && (
-        <div className="absolute right-3 top-3 flex gap-2">
+        <div className="map-buttons absolute right-3 top-3 flex gap-2">
           <button className="map-button" aria-pressed={follow} onClick={toggleFollow}>Follow plane</button>
           <button className="map-button" aria-pressed={terrain3d} onClick={() => setTerrain3d(!terrain3d)}>3D terrain</button>
         </div>

@@ -52,9 +52,16 @@ days="2026-01-21 2026-03-11 2026-04-22 2026-06-10 2026-07-15 2026-09-09 2026-10-
 cd .. && npx tsx scripts/accuracy.ts       # recommendation accuracy on held-out flights
 ```
 
-For recorded paths outside the US, open the Actions tab on GitHub, choose "Import worldwide flight paths" and run it. It adds
-missing airport pairs on a new branch for you to review. It has been tested on a made-up archive in the published format, not on
-a real one yet.
+Paths outside the US come from whole days of [adsb.lol history](https://github.com/adsblol/globe_history_2026/releases), about 4 GB
+each in parts to be joined in order. Two days in a row keep the flights that cross midnight:
+
+```sh
+cat v2026.10.14-planes-readsb-prod-0.tar.* | ../.venv/bin/python import_globe_history.py 2026-10-14   # and the same for the 15th
+../.venv/bin/python build_tracks.py --add 2026-10-14-world,2026-10-15-world
+```
+
+"Import worldwide flight paths" in the Actions tab on GitHub does the same for one day, and puts the missing airport pairs on a new
+branch for you to review.
 
 ## Put it online
 
@@ -81,7 +88,8 @@ Choose "Save for offline" on a flight, then open WindowSeat in the same browser 
 
 ## What it does not know
 
-Within the contiguous US, 5,844 airport pairs (each direction counted) use a real recorded flight from one of eight days in 2026.
-Every other route is an estimate: the shortest path with a typical climb and descent. The app does not know which runway will be
+33,113 airport pairs worldwide (each direction counted) use a real recorded flight from 2026. Every other route is an estimate: it
+follows a real flight between nearby airports or on the way back if there is one, and otherwise the shortest path.
+The window views use real terrain, satellite colors and tall buildings, but draw clouds, building colors and city lights. The app does not know which runway will be
 in use, so it tests the likely directions unless you choose one. Cloud is counted as the average for the month, not a forecast. There is no live flight data or weather, and flight
 numbers come from a community list without times. The app says so wherever it matters.

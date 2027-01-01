@@ -7,7 +7,7 @@
 | Airports, terrain, landmarks, sun | Feasible with free, commercially usable data. |
 | Flight number to route | Feasible from a CC0 community list. It has no times and can be out of date. |
 | Live schedules | Not available free with commercial rights. The traveler supplies the departure time. |
-| Real flown paths | In use for the contiguous US, from adsb.lol data (ODbL). Elsewhere the route is estimated. OpenSky's data license is non-commercial. |
+| Real flown paths | In use worldwide for the pairs seen on the recorded days, from adsb.lol data (ODbL). Elsewhere the route is estimated. OpenSky's data license is non-commercial. |
 | Typical clouds | In use: monthly averages from ERA5. Said to be averages wherever they are shown. |
 | Live weather | Left out. The owner chose averages over forecasts, which also say little more than a week or so ahead. |
 
@@ -46,9 +46,13 @@ Positions interpolate between unit vectors along the great circle, so poles and 
 rises as `1 - (1 - x)^1.5` over the climb, holds, then falls linearly; short sectors cruise lower. Speed follows altitude,
 and time is the integral of distance over speed. Heading is the local direction of travel (wind drift is ignored).
 
-**Recorded routes.** For 5,844 directed airport pairs in the contiguous US the app uses a real flight instead. The pipeline
-matched 86,146 airline flights from eight days across 2026 to airports, and stores the medoid
+**Recorded routes.** For 33,113 directed airport pairs worldwide the app uses a real flight instead. The pipeline
+matched about 229,000 airline flights to airports, from eight days across 2026 in the contiguous US and six worldwide, and stores the medoid
 of each pair: the flight closest to all the others. Paths are never averaged, so each one was really flown.
+Flights heard for only part of the way are used where none was heard in full, and only if their callsign or their descent says
+where they were going. The missing part is drawn straight, and the app says for how long nobody heard the aircraft. Altitude
+readings that jump away from their neighbors are replaced. A pair that was never recorded borrows the path of a flight between
+airports within 75 km, or of the way back, and is called an estimate. Without one it gets the great circle.
 `trajectoryFromFixes` turns it into the same `Trajectory` type the model produces.
 
 **Runways (`runways.ts`).** The wind decides the runway, and the runway decides the first and last minutes of view. `withRunways`
@@ -125,20 +129,29 @@ The weights, haze lengths and thresholds are reasoned choices, not fitted values
 
 ## Window views
 
-`src/lib/view` draws the pictures in a worker of its own, so a slow picture never holds up the page. `render.ts` is a pure function from
-a moment, a side and the ground to pixels. Each window first gets a quick picture 200 pixels wide, then one 432 wide; while the
-flight plays, only the quick one. `npx tsx scripts/render-views.ts out` draws sample views to PNG files, to see what a change does.
+`src/lib/view` draws the scene with WebGL 2 in a worker of its own, so a slow frame never holds up the page. `view.worker.ts` takes
+a scene (route, date, season) and then moments in flight, and hands finished frames to the canvases. `player.ts` is the one clock
+that the windows, the map and the timeline follow, so everything moves together and continuously. The size of a frame drops
+while moving on slow machines and returns to full when the flight is paused. `npx tsx scripts/render-views.ts out` draws
+sample views to PNG files, to see what a change does.
 
-- **Ground.** Each column marches outward to find the terrain, and every pixel then gets its own distance and color. Heights come from
-  tiles of about 200 m near the aircraft and 400 m beyond. Colors come from Sentinel-2 images of the local summer of 2019: about 600 m
-  per pixel everywhere, and 150 m along the busiest routes, across the contiguous US and around the 1,101 largest airports. They are
-  real colors, but not of the day: snow, crops and leaves do not follow the season, and buildings are flat.
-- **Light.** The sun is where it is at that moment. Air scatters blue light and haze scatters all colors, both thinning out with height
-  (`atmosphere.ts`), which sets the sky, the horizon and how distant ground fades. The haze is that of a clear day, not a measurement.
+- **Ground (`heights.ts`, `terrain-tiles.ts`).** Eight square grids of heights, each twice as coarse as the one inside it, are fixed
+  to the ground and slide with the aircraft, so a mountain keeps its shape as it passes. Only the rows and columns that come into
+  reach are filled. Heights come from terrain tiles at zoom 8 to 11, and the app's own coarse copy until those arrive.
+- **Ground colors (`colors.ts`).** Sentinel-2 images: about 600 m per pixel everywhere, 150 m along the busiest routes, across the
+  contiguous US and around the 1,101 largest airports, and about 20 to 38 m in squares around 253 famous places and busy airports.
+  They are real colors, but not of the day: snow, crops and leaves do not follow the season.
+- **Buildings (`buildings.ts`).** About 610,000 upright boxes for buildings of 40 m and more, with their real place, size, direction
+  and height from Overture Maps. Where the source splits a building into parts, such as a spire, so does the view.
+- **Landmarks built here.** The source has bridges only as outlines and a few towers as solid blocks. `build_buildings.py` puts
+  together some 38 suspension and cable-stayed bridges, the Sydney and Forth bridges, the Eiffel Tower, Tokyo Tower and the
+  Giza pyramids from published measurements. They resemble the real ones and stand in the right place, but are not surveys.
+- **Light (`atmosphere.ts`).** The sun is where it is at that moment. Air scatters blue light and haze scatters all colors, both
+  thinning out with height, which sets the sky, the horizon and how distant ground fades. The haze is that of a clear day, not a measurement.
 - **Clouds.** The amount in each of three layers is the monthly average. The patterns are ranked so that they cover exactly that share
-  of the sky (`cloud-field.ts`). Low and middle clouds have thickness and shade themselves and the ground; high cloud is a thin sheet.
-- **Invented.** Cloud shapes and heights within a layer, ground texture finer than the images, and the pattern of city lights. The
-  caption says so for the first two, and a button hides the clouds.
+  of the sky (`cloud-field.ts`).
+- **Invented.** Cloud shapes and heights within a layer, ground texture finer than the images, the colors and windows of buildings,
+  and the pattern of city lights. The caption says what is drawn, and a button hides the clouds.
 
 A flight opens on the best sighting from the recommended side, because the ground at take-off says little about the flight.
 
@@ -162,16 +175,16 @@ days. The reference is the engine's own answer on the path actually flown.
 
 | Route used | Named a side, and it was right | "Clear" verdict, and it was right |
 | --- | --- | --- |
-| Recorded | 289 of 321 (90%) | 61 of 65 (94%) |
-| Recorded, without runway variations | 295 of 335 (88%) | 72 of 79 (91%) |
-| Estimated | 214 of 281 (76%) | 24 of 25 (96%) |
-| Estimated, without runway variations | 225 of 289 (78%) | 37 of 39 (95%) |
+| Recorded | 289 of 325 (89%) | 69 of 73 (95%) |
+| Recorded, without runway variations | 298 of 346 (86%) | 78 of 85 (92%) |
+| Estimated | 211 of 283 (75%) | 23 of 25 (92%) |
+| Estimated, without runway variations | 225 of 303 (74%) | 38 of 42 (90%) |
 
-The rest got "either side". Testing runway variations makes little difference: slightly better on recorded routes and slightly
-worse on estimated ones, both within what chance could produce. They are kept because they show which sights depend on the
+The rest got "either side". Testing runway variations makes little difference: slightly better on both kinds of route,
+within what chance could produce. They are kept because they show which sights depend on the
 runway. This measures the cost of not knowing the route.
 Typical cloud for June is counted on both sides of the comparison. With clear skies assumed instead (`--clear-skies`) the first
-row was 298 of 317 (94%) and 59 of 61 (97%), so counting cloud makes the pick a little more sensitive to the route. It does **not** show that the scoring matches what passengers see. All
+row was 281 of 306 (92%) and 59 of 62 (95%), so counting cloud makes the pick a little more sensitive to the route. It does **not** show that the scoring matches what passengers see. All
 cases assume an 11:00 departure in June.
 
 ### Against photos taken from aircraft

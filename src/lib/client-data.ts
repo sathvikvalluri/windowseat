@@ -1,6 +1,6 @@
-import { CloudNormals, NearTerrain, TerrainGrid } from "@/engine";
+import { type Airport, CloudNormals, NearTerrain, TerrainGrid, distanceKm } from "@/engine";
 import { type AirportFile, type LandmarkFile, type RunwayFile, decodeAirports, decodeLandmarks } from "./decode";
-import { type RecordedRoute, type TrackFile, decodeTrack } from "./tracks";
+import { type RecordedRoute, type TrackFile, borrowRoute, decodeTrack } from "./tracks";
 import { dataUrl } from "./assets";
 import type { SatelliteIndex } from "./view/satellite";
 import { type Airlines, bundledRoutes } from "./flights";
@@ -70,18 +70,35 @@ function loadTrackFile(from: string): Promise<TrackFile> {
   return load();
 }
 
-/** A recorded path between two airports, or null when none is available. */
+/** A recorded path between two airports, or one borrowed from near them, or null when there is neither. */
 export async function loadRecordedRoute(from: string, to: string): Promise<RecordedRoute | null> {
   try {
-    if (!(await loadTrackIndex()).has(from)) return null;
-    const file = await loadTrackFile(from);
-    return file[to] ? decodeTrack(file[to]) : null;
+    const index = await loadTrackIndex();
+    const find = async (a: string, b: string) => (index.has(a) ? (await loadTrackFile(a).catch((): TrackFile => ({})))[b] : undefined);
+    const own = await find(from, to);
+    if (own) return decodeTrack(own);
+    const airports = await loadAirports();
+    const [A, B] = [from, to].map((c) => airports.find((x) => x.iata === c));
+    if (!A || !B) return null;
+    // Airports of the same city or region, nearest first. The airport itself comes first of all.
+    const near = (x: Airport) => airports.filter((y) => index.has(y.iata) && Math.abs(y.lat - x.lat) < 1 && distanceKm(x, y) < 75)
+      .sort((p, q) => distanceKm(x, p) - distanceKm(x, q)).slice(0, 4).map((y) => y.iata);
+    const [as, bs] = [near(A), near(B)];
+    const tries = [...as, from].flatMap((a) => [...bs, to].flatMap((b) => [[a, b, false], [b, a, true]] as [string, string, boolean][]));
+    for (const [a, b, back] of tries) {
+      const row = await find(a, b);
+      if (row) return borrowRoute(decodeTrack(row), { from: a, to: b }, back, A, B);
+    }
+    return null;
   } catch {
     return null; // the estimate still works without it
   }
 }
 
 export const loadSatelliteIndex = once(async () => (await (await get(dataUrl("satellite/index.json"))).json()) as SatelliteIndex);
+
+/** Half-degree squares that have tall buildings. */
+export const loadBuildingIndex = once(async () => (await (await get(dataUrl("buildings/index.json"))).json()) as string[]);
 
 /** Landmark index to [file, creator, license, license link, source page]. */
 export type Photo = [file: string, creator: string, license: string, licenseUrl: string, source: string];
