@@ -139,6 +139,9 @@ test("landmark photos load and carry credit", async ({ page }) => {
 
 test("a known runway is used and kept in the link", async ({ page }) => {
   await page.goto(SEA_PDX);
+  await expect(page.getByRole("heading", { name: "Sit on the left" })).toBeVisible();
+  // The runway sets the heading just after take-off, not at the best sight, where the flight opens.
+  await page.getByLabel("Position in flight").fill("30");
   await page.getByRole("tab", { name: "Options" }).click();
   await page.getByLabel("Leaving SEA").selectOption({ label: "Toward the north (34C/34L/34R)" });
   await expect(page).toHaveURL(/dep=0/);
